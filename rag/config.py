@@ -34,7 +34,10 @@ BREAKPOINT_PERCENTILE = 85
 VECTOR_TOP_K = int(_env("VECTOR_TOP_K", "30"))
 BM25_TOP_K = int(_env("BM25_TOP_K", "30"))
 RRF_K = 60
-RERANK_CANDIDATES = 30
+RERANK_CANDIDATES = int(_env("RERANK_CANDIDATES", "20"))
+RERANK_MAX_LENGTH = int(_env("RERANK_MAX_LENGTH", "512"))
+# Where chat-time models run: "cpu" (default) or "gpu" (ZeroGPU first, CPU fallback).
+CHAT_DEVICE = _env("CHAT_DEVICE", "cpu").lower()
 RERANK_TOP_N = int(_env("RERANK_TOP_N", "6"))
 RERANK_MIN_SCORE = float(_env("RERANK_MIN_SCORE", "0.05"))
 NEIGHBOR_WINDOW = 1

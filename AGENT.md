@@ -82,13 +82,21 @@ Input: a lecture transcript `.docx` (or `.txt`) where every line ends with an `H
 
 1. **Condense**: if there is chat history, rewrite the question into a standalone query (`LLM_FAST_MODEL`).
 2. **Hybrid search in parallel**: vector top-30 (HNSW) + BM25 top-30.
-3. **Fuse** with Reciprocal Rank Fusion (k = 60) → top-30 candidates.
+3. **Fuse** with Reciprocal Rank Fusion (k = 60) → top-20 candidates.
 4. **Rerank** with `bge-reranker-v2-m3` → keep top-6. If the best rerank score is below
    `RERANK_MIN_SCORE` (default 0.05), answer "not found" without calling the LLM.
 5. **Expand**: add ±1 neighbouring chunk for continuity; dedupe; order by lecture and time; cap ~4k tokens.
 6. Add the top-2 matching **section summaries** as overview context.
 7. **Generate** with `LLM_MODEL`, streaming, using the system prompt in `rag/prompts.py`.
 8. Append a **Sources** list: `Lecture N @ HH:MM:SS – HH:MM:SS` for each context block used.
+
+## 7a. Where the models run
+
+- The embedding model and reranker run **inside the Space**. DeepSeek/Kimi run at OpenRouter's providers.
+- **Chat questions**: CPU by default (`CHAT_DEVICE=cpu`). Free ZeroGPU quota is small and GPU tasks
+  get aborted; one query embedding + reranking 20 passages (max 512 tokens each) takes seconds on CPU.
+  `CHAT_DEVICE=gpu` tries ZeroGPU first and falls back to CPU.
+- **Lecture indexing**: ZeroGPU first, CPU fallback if the GPU task fails or the quota is used up.
 
 ## 8. Access
 

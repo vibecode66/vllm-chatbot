@@ -63,7 +63,7 @@ def ingest_file(path: str | Path, lecture_no: int, title: str | None = None,
 
     log("Loading embedding model and chunking by topic shifts ...")
     models.get_embedder()
-    chunks = semantic_chunks(units, models.embed, models.count_tokens)
+    chunks = semantic_chunks(units, models.embed_for_indexing, models.count_tokens)
     log(f"{len(chunks)} chunks (avg {sum(c.token_count for c in chunks) // len(chunks)} tokens).")
 
     log("Asking the LLM to group chunks into sections ...")
@@ -75,9 +75,9 @@ def ingest_file(path: str | Path, lecture_no: int, title: str | None = None,
             c.header = f"Lecture {lecture_no} · {s['title']}"
 
     log("Embedding chunks and section summaries ...")
-    chunk_vecs = models.embed([f"{c.header}\n{c.text}" for c in chunks])
+    chunk_vecs = models.embed_for_indexing([f"{c.header}\n{c.text}" for c in chunks])
     sec_texts = [f"Lecture {lecture_no} · {s['title']}\n{s['summary']}" for s in sections]
-    sec_vecs = models.embed(sec_texts)
+    sec_vecs = models.embed_for_indexing(sec_texts)
 
     log("Writing to Supabase ...")
     if existing:
