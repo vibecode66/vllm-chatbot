@@ -1,0 +1,184 @@
+"""Gradio app for the vLLM Lecture Chatbot (Hugging Face Space)."""
+from __future__ import annotations
+
+import hmac
+import queue
+import threading
+from pathlib import Path
+
+from rag import models  # noqa: F401  (import first: sets up ZeroGPU before torch is used)
+import gradio as gr
+
+from rag import config, db
+from rag.answer import answer_stream
+from rag.ingest import ingest_file
+from rag.parsing import guess_lecture_no
+from rag.retrieve import refresh_index
+
+ALL = "All lectures"
+
+
+def _text(content) -> str:
+    """Gradio message content may be a string or a list of parts."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+    if isinstance(content, dict):
+        return content.get("text", "")
+    return str(content or "")
+
+
+def _lecture_choices() -> list[str]:
+    try:
+        return [ALL] + [f"Lecture {l['lecture_no']}: {l['title']}" for l in db.list_lectures()]
+    except Exception:  # noqa: BLE001
+        return [ALL]
+
+
+def chat(message, history, lecture_choice):
+    question = _text(message).strip()
+    if not question:
+        yield "Please type a question."
+        return
+    hist = [{"role": m["role"], "content": _text(m["content"])} for m in (history or [])]
+    lecture_no = None
+    if lecture_choice and lecture_choice != ALL:
+        lecture_no = int(lecture_choice.split(":")[0].replace("Lecture", "").strip())
+    try:
+        yield from answer_stream(question, hist, lecture_no)
+    except Exception as e:  # noqa: BLE001
+        yield f"Sorry, something went wrong: {type(e).__name__}: {e}"
+
+
+def _is_admin(pw: str) -> bool:
+    return bool(config.ADMIN_PASSWORD) and hmac.compare_digest(pw or "", config.ADMIN_PASSWORD)
+
+
+def lectures_table():
+    try:
+        return [[l["lecture_no"], l["title"], l["source_file"], l["num_chunks"], l["created_at"][:16]]
+                for l in db.list_lectures()]
+    except Exception as e:  # noqa: BLE001
+        return [[None, f"Database error: {e}", "", None, ""]]
+
+
+def suggest_number(file):
+    if not file:
+        return gr.update()
+    n = guess_lecture_no(Path(file).name)
+    return gr.update(value=n) if n is not None else gr.update()
+
+
+def do_ingest(admin_pw, file, lecture_no, title):
+    if not _is_admin(admin_pw):
+        yield "Wrong admin password.", gr.update(), gr.update()
+        return
+    if not file:
+        yield "Choose a .docx or .txt transcript first.", gr.update(), gr.update()
+        return
+    if lecture_no is None:
+        yield "Enter the lecture number.", gr.update(), gr.update()
+        return
+
+    logs: list[str] = []
+    q: queue.Queue = queue.Queue()
+    result: dict = {}
+
+    def work():
+        try:
+            ingest_file(file, int(lecture_no), title, log=q.put)
+            n = refresh_index()
+            q.put(f"Search index refreshed ({n} chunks across all lectures).")
+        except Exception as e:  # noqa: BLE001
+            result["error"] = e
+            q.put(f"ERROR: {type(e).__name__}: {e}")
+        finally:
+            q.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+    while True:
+        line = q.get()
+        if line is None:
+            break
+        logs.append(line)
+        yield "\n".join(logs), gr.update(), gr.update()
+    yield "\n".join(logs), lectures_table(), gr.update(choices=_lecture_choices(), value=ALL)
+
+
+def do_delete(admin_pw, lecture_no):
+    if not _is_admin(admin_pw):
+        return "Wrong admin password.", gr.update(), gr.update()
+    if lecture_no is None:
+        return "Enter the lecture number to delete.", gr.update(), gr.update()
+    db.delete_lecture(int(lecture_no))
+    n = refresh_index()
+    return (f"Deleted Lecture {int(lecture_no)}. Index now has {n} chunks.", lectures_table(),
+            gr.update(choices=_lecture_choices(), value=ALL))
+
+
+def login(username: str, password: str) -> bool:
+    # Any username; the shared class password (or the admin password) opens the app.
+    return any(p and hmac.compare_digest(password or "", p)
+               for p in (config.APP_PASSWORD, config.ADMIN_PASSWORD))
+
+
+with gr.Blocks(title="vLLM Lecture Assistant") as demo:
+    gr.Markdown(
+        "# vLLM & SGLang Engineering — Lecture Assistant\n"
+        "Ask about the course lectures. Answers come **only** from the lecture transcripts, "
+        "with the lecture and timestamp for every point."
+    )
+    with gr.Tab("Ask"):
+        lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in",
+                                     render=False)
+        gr.ChatInterface(
+            fn=chat,
+            additional_inputs=[lecture_filter],
+            additional_inputs_accordion=gr.Accordion("Filter by lecture", open=False),
+            examples=[["What is vLLM and why is it used?", ALL],
+                      ["How does the KV cache affect memory?", ALL],
+                      ["What is the course schedule?", ALL]],
+            fill_height=True,
+        )
+    with gr.Tab("Admin"):
+        gr.Markdown("Upload a lecture transcript (.docx or .txt, every line ending in HH:MM:SS). "
+                    "Re-uploading the same lecture number replaces it.")
+        admin_pw = gr.Textbox(label="Admin password", type="password")
+        with gr.Row():
+            up_file = gr.File(label="Transcript", file_types=[".docx", ".txt"], type="filepath")
+            with gr.Column():
+                up_no = gr.Number(label="Lecture number", precision=0)
+                up_title = gr.Textbox(label="Title (optional — auto-generated if empty)")
+                up_btn = gr.Button("Index lecture", variant="primary")
+        up_log = gr.Textbox(label="Progress", lines=10, interactive=False)
+        table = gr.Dataframe(headers=["Lecture", "Title", "File", "Chunks", "Indexed at"],
+                             value=lectures_table, interactive=False)
+        with gr.Row():
+            del_no = gr.Number(label="Lecture number to delete", precision=0)
+            del_btn = gr.Button("Delete lecture", variant="stop")
+
+        up_file.change(suggest_number, up_file, up_no)
+        up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title], [up_log, table, lecture_filter])
+        del_btn.click(do_delete, [admin_pw, del_no], [up_log, table, lecture_filter])
+
+
+def _startup():
+    try:
+        refresh_index()
+    except Exception as e:  # noqa: BLE001
+        print(f"Index not loaded yet: {e}")
+    try:
+        models.warmup()
+    except Exception as e:  # noqa: BLE001
+        print(f"Model warmup failed: {e}")
+
+
+threading.Thread(target=_startup, daemon=True).start()
+
+if __name__ == "__main__":
+    demo.queue(default_concurrency_limit=4).launch(
+        auth=login if (config.APP_PASSWORD or config.ADMIN_PASSWORD) else None,
+        auth_message="Enter any username and the class password.",
+        ssr_mode=False,
+    )
