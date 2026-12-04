@@ -1,0 +1,23 @@
+name: Keep Supabase awake
+
+# Free Supabase projects pause after ~1 week without activity. This pings the REST API daily.
+# Needs repo secrets SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (the public/publishable key is enough).
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "Secrets not set; skipping."; exit 0
+          fi
+          curl -sS -o /dev/null -w "%{http_code}\n" \
+            -H "apikey: $SUPABASE_KEY" "$SUPABASE_URL/rest/v1/lectures?select=id&limit=1"
