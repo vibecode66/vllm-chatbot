@@ -1,0 +1,44 @@
+"""All settings come from environment variables (HF Space secrets/variables)."""
+import os
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+OPENROUTER_API_KEY = _env("OPENROUTER_API_KEY")
+OPENROUTER_BASE_URL = _env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+LLM_MODEL = _env("LLM_MODEL", "moonshotai/kimi-k2.6:free")
+LLM_FAST_MODEL = _env("LLM_FAST_MODEL", LLM_MODEL)
+LLM_BATCH_MODEL = _env("LLM_BATCH_MODEL", LLM_MODEL)
+
+SUPABASE_URL = _env("SUPABASE_URL")
+SUPABASE_SERVICE_KEY = _env("SUPABASE_SERVICE_KEY")
+
+APP_PASSWORD = _env("APP_PASSWORD")
+ADMIN_PASSWORD = _env("ADMIN_PASSWORD")
+
+EMBED_MODEL = _env("EMBED_MODEL", "BAAI/bge-m3")
+RERANK_MODEL = _env("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
+EMBED_DIM = 1024
+
+# Chunking (tokens are bge-m3 tokens when the tokenizer is loaded, else ~1.33 x words)
+CHUNK_TARGET_MIN = 350
+CHUNK_TARGET_MAX = 500
+CHUNK_HARD_MAX = 600
+CHUNK_MIN = 150
+CHUNK_OVERLAP_RATIO = 0.15
+BREAKPOINT_PERCENTILE = 85
+
+# Retrieval
+VECTOR_TOP_K = int(_env("VECTOR_TOP_K", "30"))
+BM25_TOP_K = int(_env("BM25_TOP_K", "30"))
+RRF_K = 60
+RERANK_CANDIDATES = 30
+RERANK_TOP_N = int(_env("RERANK_TOP_N", "6"))
+RERANK_MIN_SCORE = float(_env("RERANK_MIN_SCORE", "0.05"))
+NEIGHBOR_WINDOW = 1
+CONTEXT_TOKEN_BUDGET = int(_env("CONTEXT_TOKEN_BUDGET", "4000"))
+SECTION_TOP_K = 2
+
+NOT_FOUND_MESSAGE = "This information was not found in the lectures."
