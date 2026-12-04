@@ -54,6 +54,12 @@ def answer_stream(question: str, history: list[dict] | None = None,
     for token in llm.stream(messages):
         text += token
         yield text
+    if not text.strip():
+        # Some free models stream nothing (e.g. all output went to hidden reasoning); retry once.
+        text = llm.complete(messages)
+    if not text.strip():
+        yield "The model returned an empty answer. Please ask again."
+        return
     if config.NOT_FOUND_MESSAGE.lower() not in text.lower()[:120]:
         text += sources_md(r)
     yield text

@@ -40,12 +40,16 @@ def _retry(fn, attempts: int = 5):
         delay = min(delay * 2, 60)
 
 
+# Ask reasoning models to keep their thinking out of the reply (ignored by other models).
+EXTRA = {"reasoning": {"exclude": True}}
+
+
 def complete(messages: list[dict], model: str | None = None, temperature: float = 0.2,
-             max_tokens: int = 1500) -> str:
+             max_tokens: int = 4000) -> str:
     def call():
         r = client().chat.completions.create(
             model=model or config.LLM_MODEL, messages=messages,
-            temperature=temperature, max_tokens=max_tokens,
+            temperature=temperature, max_tokens=max_tokens, extra_body=EXTRA,
         )
         return (r.choices[0].message.content or "").strip()
 
@@ -53,11 +57,12 @@ def complete(messages: list[dict], model: str | None = None, temperature: float 
 
 
 def stream(messages: list[dict], model: str | None = None, temperature: float = 0.2,
-           max_tokens: int = 1500) -> Iterator[str]:
+           max_tokens: int = 4000) -> Iterator[str]:
     def call():
         return client().chat.completions.create(
             model=model or config.LLM_MODEL, messages=messages,
             temperature=temperature, max_tokens=max_tokens, stream=True,
+            extra_body=EXTRA,
         )
 
     for event in _retry(call):
