@@ -130,12 +130,10 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
         "with the lecture and timestamp for every point."
     )
     with gr.Tab("Ask"):
-        lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in",
-                                     render=False)
+        lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in")
         gr.ChatInterface(
             fn=chat,
             additional_inputs=[lecture_filter],
-            additional_inputs_accordion=gr.Accordion("Filter by lecture", open=False),
             examples=[["What is vLLM and why is it used?", ALL],
                       ["How does the KV cache affect memory?", ALL],
                       ["What is the course schedule?", ALL]],
