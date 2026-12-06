@@ -189,7 +189,7 @@ def suggest_number(file):
     return gr.update(value=n) if n is not None else gr.update()
 
 
-def do_ingest(admin_pw, file, lecture_no, title, prompt_choice=DEFAULT_PROMPT):
+def do_ingest(admin_pw, file, lecture_no, title, prompt_choice=DEFAULT_PROMPT, force=False):
     if not _is_admin(admin_pw):
         yield "Wrong admin password.", gr.update(), gr.update()
         return
@@ -206,7 +206,7 @@ def do_ingest(admin_pw, file, lecture_no, title, prompt_choice=DEFAULT_PROMPT):
 
     def work():
         try:
-            ingest_file(file, int(lecture_no), title, log=q.put, prompt_set=prompt_choice)
+            ingest_file(file, int(lecture_no), title, log=q.put, prompt_set=prompt_choice, force=bool(force))
             n = refresh_index()
             q.put(f"Search index refreshed ({n} chunks across all lectures).")
         except Exception as e:  # noqa: BLE001
@@ -309,6 +309,8 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
                 up_title = gr.Textbox(label="Title (optional — taken from the file header if empty)")
                 up_prompt = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT,
                                         label="Prompt for section titles and summaries")
+                up_force = gr.Checkbox(value=False, label="Re-index even if unchanged",
+                                       info="Redo chunking and section titles for a file that is already indexed")
                 up_btn = gr.Button("Index lecture", variant="primary")
         up_log = gr.Textbox(label="Progress", lines=10, interactive=False)
         table = gr.Dataframe(headers=["Lecture", "Title", "File", "Chunks", "Indexed at"],
@@ -329,7 +331,8 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
         up_file.change(suggest_number, up_file, up_no)
         q_show.click(show_questions, admin_pw, [q_table, q_status])
         q_csv.click(download_questions, admin_pw, [q_file, q_status])
-        up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title, up_prompt], [up_log, table, lecture_filter])
+        up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title, up_prompt, up_force],
+                     [up_log, table, lecture_filter])
         del_btn.click(do_delete, [admin_pw, del_no], [up_log, table, lecture_filter])
 
 

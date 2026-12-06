@@ -71,13 +71,14 @@ def _call(make, reasoning: str, attempts: int, delay: float):
 
 def complete(messages: list[dict], model: str | None = None, temperature: float = 0.2,
              max_tokens: int = 2500, reasoning: str | None = None, attempts: int = 2,
-             delay: float = 1.0) -> str:
+             delay: float = 1.0, json_mode: bool = False) -> str:
     reasoning = reasoning or config.LLM_REASONING
 
     def make(extra):
+        kwargs = {"response_format": {"type": "json_object"}} if json_mode else {}
         r = client().chat.completions.create(
             model=model or config.LLM_MODEL, messages=messages,
-            temperature=temperature, max_tokens=max_tokens, extra_body=extra,
+            temperature=temperature, max_tokens=max_tokens, extra_body=extra, **kwargs,
         )
         return (r.choices[0].message.content or "").strip()
 
@@ -99,14 +100,44 @@ def stream(messages: list[dict], model: str | None = None, temperature: float = 
             yield event.choices[0].delta.content
 
 
-def complete_json(messages: list[dict], model: str | None = None, max_tokens: int = 8000):
-    """Ask for JSON and parse it, tolerating ```json fences or surrounding prose (indexing only)."""
-    text = complete(messages, model=model, temperature=0.0, max_tokens=max_tokens,
-                    reasoning="low", attempts=5, delay=5.0)
+def _parse_json(text: str):
     m = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
     if m:
         text = m.group(1)
     start = min([i for i in (text.find("{"), text.find("[")) if i >= 0], default=-1)
     if start > 0:
         text = text[start:]
+    end = max(text.rfind("}"), text.rfind("]"))
+    if end >= 0:
+        text = text[: end + 1]
     return json.loads(text)
+
+
+def complete_json(messages: list[dict], model: str | None = None, max_tokens: int = 8000):
+    """Ask for JSON and parse it (indexing only).
+
+    Tries JSON mode without hidden reasoning first (an empty reply happens when reasoning uses up
+    the output budget), then JSON mode with low reasoning, then plain text. Raises with a short
+    preview of the last reply if all attempts fail.
+    """
+    plans = [("none", True), ("low", True), ("none", False)]
+    last_err, preview = None, ""
+    for reasoning, json_mode in plans:
+        try:
+            text = complete(messages, model=model, temperature=0.0, max_tokens=max_tokens,
+                            reasoning=reasoning, attempts=4, delay=5.0, json_mode=json_mode)
+        except BadRequestError as e:  # e.g. provider without JSON mode
+            last_err = e
+            continue
+        preview = text[:120].replace("\n", " ")
+        if not text.strip():
+            last_err = ValueError("empty reply")
+            log.warning("JSON call returned an empty reply (reasoning=%s, json_mode=%s).", reasoning, json_mode)
+            continue
+        try:
+            return _parse_json(text)
+        except json.JSONDecodeError as e:
+            last_err = e
+            log.warning("JSON parse failed (reasoning=%s, json_mode=%s): %s | %r", reasoning, json_mode, e, preview)
+    raise ValueError(f"No valid JSON after {len(plans)} attempts ({type(last_err).__name__}: {last_err}). "
+                     f"Last reply started: {preview!r}")

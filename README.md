@@ -32,7 +32,7 @@ The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 | **Voice conversation (hands-free)** | Press **🎙️ Start conversation** once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud in a short spoken form** (2–4 sentences), then listens again by itself. Say **"stop"** / **"goodbye"** or press **⏹ End conversation** to finish. The mic is off while it speaks. |
 | **Dictation** | The 🎤 recorder below the box turns speech into text in the question box so you can check it and press Enter. |
 | **Question log** | Every question (typed, dictated or from a conversation) is saved in Supabase with the answer, prompt, sources, user and time. Admins can view it or download a CSV in the **Admin** tab. |
-| **Admin upload** | Upload a transcript (`.docx` / `.txt`), pick the lecture number and the prompt for section titles; progress shows each step, its time, and whether ZeroGPU or CPU was used. Re-uploading a lecture number replaces it. |
+| **Admin upload** | Upload a transcript (`.docx` / `.txt`), pick the lecture number and the prompt for section titles; progress shows each step, its time, and whether ZeroGPU or CPU was used. Re-uploading a lecture number replaces it; tick **Re-index even if unchanged** to redo a file that is already indexed (e.g. after section titles fell back to "Part N"). |
 | **Timing line** | Under each answer: `⏱ rewrite · embed · search · rerank · first word · writing · total`. |
 | **Password access** | Class password for students; separate admin password for uploads, deletes and the question log. |
 

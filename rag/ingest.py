@@ -39,7 +39,8 @@ def build_sections(chunks: list[Chunk], lecture_no: int, log: Log,
         log(f"LLM grouped {n} chunks into {len(fixed)} sections.")
         return str(data.get("lecture_title") or f"Lecture {lecture_no}").strip(), fixed
     except Exception as e:  # noqa: BLE001 - any LLM/parse failure -> fallback
-        log(f"Section LLM call failed ({type(e).__name__}: {e}); using fixed sections.")
+        log(f"Section LLM call failed ({type(e).__name__}: {e}); using fixed sections. "
+            "Search still works; re-index later for topic titles.")
         size = 6
         fixed = [{"title": f"Part {i // size + 1} ({chunks[i].start_ts})", "summary": "",
                   "start_chunk": i, "end_chunk": min(i + size - 1, n - 1)} for i in range(0, n, size)]
@@ -47,7 +48,7 @@ def build_sections(chunks: list[Chunk], lecture_no: int, log: Log,
 
 
 def ingest_file(path: str | Path, lecture_no: int, title: str | None = None,
-                log: Log = print, prompt_set: str | None = None) -> dict:
+                log: Log = print, prompt_set: str | None = None, force: bool = False) -> dict:
     path = Path(path)
     data = path.read_bytes()
     digest = file_hash(data)
@@ -57,8 +58,9 @@ def ingest_file(path: str | Path, lecture_no: int, title: str | None = None,
         log(f"[{time.time() - t0:5.0f}s] {msg}")
 
     existing = get_lecture_by_no(lecture_no)
-    if existing and existing["file_hash"] == digest:
-        step(f"Lecture {lecture_no} is already indexed with this exact file. Nothing to do.")
+    if existing and existing["file_hash"] == digest and not force:
+        step(f"Lecture {lecture_no} is already indexed with this exact file. Nothing to do "
+             "(tick 'Re-index even if unchanged' to redo it).")
         return existing
 
     step(f"Parsing {path.name} ...")
