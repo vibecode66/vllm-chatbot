@@ -8,7 +8,7 @@ def _env(name: str, default: str = "") -> str:
 
 OPENROUTER_API_KEY = _env("OPENROUTER_API_KEY")
 OPENROUTER_BASE_URL = _env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-LLM_MODEL = _env("LLM_MODEL", "moonshotai/kimi-k2.6:free")
+LLM_MODEL = _env("LLM_MODEL", "deepseek/deepseek-v4-flash-0731")
 LLM_FAST_MODEL = _env("LLM_FAST_MODEL", LLM_MODEL)
 LLM_BATCH_MODEL = _env("LLM_BATCH_MODEL", LLM_MODEL)
 

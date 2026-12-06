@@ -25,8 +25,11 @@ only own same both few up down out off again further once let lets get got going
 TOKEN_RE = re.compile(r"[a-z0-9_]+(?:\.[0-9]+)?")
 
 
+MARKER_RE = re.compile(r"\[\d{2}:\d{2}:\d{2}\]")
+
+
 def tokenize(text: str) -> list[str]:
-    t = text.lower()
+    t = MARKER_RE.sub(" ", text).lower()
     for pat, rep in SYNONYMS:
         t = re.sub(pat, rep, t)
     return [w for w in TOKEN_RE.findall(t) if w not in STOPWORDS and (len(w) > 1 or w.isdigit())]

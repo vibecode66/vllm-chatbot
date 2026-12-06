@@ -1,4 +1,7 @@
-"""Prompts. The system prompt below is the contract described in AGENT.md (sections 2 and 3)."""
+"""Prompt sets. Prompt-1 (this file) is the contract in AGENT.md sections 2-3; Prompt-2 is in prompts_v2.py.
+
+The UI picks a set by name; each set has system, answer, condense and section prompts.
+"""
 
 SYSTEM_PROMPT = """You are the teaching assistant for the "vLLM & SGLang Engineering" course (Vizuara), \
 a course on LLM inference engineering. You speak like an experienced lecturer with expertise in \
@@ -13,7 +16,8 @@ Rules:
 "This information was not found in the lectures." You may then add one sentence naming the \
 closest topic the lectures do cover.
 3. Cite every fact with its lecture and timestamp in the form (Lecture 0 @ 01:20:05). \
-Each paragraph or bullet must carry at least one citation. Use only timestamps that appear in the excerpts.
+Each paragraph or bullet must carry at least one citation. Use only timestamps that appear in the excerpts. \
+Excerpts contain inline [HH:MM:SS] markers; cite the marker closest before the words that support the fact.
 4. If the excerpts cover only part of the question, answer that part with citations and state \
 clearly which part was not found in the lectures.
 5. The excerpts are spoken transcripts and may contain transcription errors (e.g. "VLLM", "SG Lang"); \
@@ -53,3 +57,28 @@ Return JSON only: {{"lecture_title": "<short title for the whole lecture>", "sec
 
 Chunks:
 {chunks}"""
+
+
+# --- prompt sets selectable in the UI ---------------------------------------------------------------
+from . import prompts_v2 as _v2  # noqa: E402
+
+PROMPT_SETS = {
+    "Prompt-1": {
+        "label": "Prompt-1 · concise, cited answers",
+        "system": SYSTEM_PROMPT, "answer": ANSWER_TEMPLATE,
+        "condense": CONDENSE_PROMPT, "section": SECTION_PROMPT,
+        "top_n": 6, "budget": 4000,
+    },
+    "Prompt-2": {
+        "label": "Prompt-2 · connected explanations, comparisons, scenarios, cross-session",
+        "system": _v2.SYSTEM_PROMPT, "answer": _v2.ANSWER_TEMPLATE,
+        "condense": _v2.CONDENSE_PROMPT, "section": _v2.SECTION_PROMPT,
+        # Cross-session reasoning needs evidence from more passages.
+        "top_n": 8, "budget": 6000,
+    },
+}
+DEFAULT_PROMPT = "Prompt-1"
+
+
+def get_prompt_set(name: str | None) -> dict:
+    return PROMPT_SETS.get(name or DEFAULT_PROMPT, PROMPT_SETS[DEFAULT_PROMPT])

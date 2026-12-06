@@ -52,9 +52,12 @@ GitHub Actions secret: `HF_TOKEN` (write token for the Space sync)
 
 ## 5. Ingestion
 
-Input: a lecture transcript `.docx` (or `.txt`) where every line ends with an `HH:MM:SS` timestamp.
+Input: a lecture transcript `.docx` (or `.txt`). Two layouts are detected automatically:
+`[HH:MM:SS] Speaker: text` (Maven export, Sessions 1+) and `text HH:MM:SS` (Lecture-0).
+Header lines before the first timestamped line (title, `Date:`, `Source:`, `Lines | Span`) are
+metadata: the title and date become the lecture title, and their times are never used.
 
-1. **Parse** each line → `(text, timestamp)`.
+1. **Parse** each line → `(text, timestamp)`; strip speaker labels like `Team Vizuara:`.
 2. **Clean**: drop pure filler lines ("Okay.", "So,", "Awesome", …); merge fragment lines into
    full sentences ("units"), each keeping the timestamp of its first line.
 3. **Chunk — semantic + time-aware** (why: transcripts have no headings, topics drift gradually,
@@ -63,13 +66,15 @@ Input: a lecture transcript `.docx` (or `.txt`) where every line ends with an `H
    - Break where distance spikes (topic shift, ~85th percentile), within size limits.
    - Target **350–500 tokens**, hard max **600**, min **150**; **~15% overlap** (tail of the previous chunk).
    - Each chunk stores `start_ts`, `end_ts`, `start_sec`, `end_sec`, `lecture_no`.
+   - Chunk text carries inline `[HH:MM:SS]` markers (at the start and every ≥45 s) so answers can cite
+     the exact moment. Markers are stripped before embedding, BM25 and reranking.
 4. **Sections + contextual headers** (one LLM call per lecture, fits free-tier rate limits):
    the LLM groups chunks into 8–15 topic sections and writes a title + summary for each.
    Each chunk gets a header `Lecture N · <section title>` that is prepended for BM25 and embedding.
    Fallback when the LLM call fails: fixed-size sections, generic titles.
 5. **Embed** chunks (header + text) and section summaries with bge-m3.
-6. **Store** in Supabase (`lectures`, `sections`, `chunks`). Re-uploading the same file (same hash) is a no-op;
-   uploading a new version of the same lecture number replaces it.
+6. **Store** in Supabase (`lectures`, `sections`, `chunks`). Re-uploading the same file (same hash and
+   same `PARSER_VERSION`) is a no-op; a new file version or parser version replaces the lecture.
 
 ## 6. Indexing
 
@@ -97,6 +102,17 @@ Input: a lecture transcript `.docx` (or `.txt`) where every line ends with an `H
   get aborted; one query embedding + reranking 20 passages (max 512 tokens each) takes seconds on CPU.
   `CHAT_DEVICE=gpu` tries ZeroGPU first and falls back to CPU.
 - **Lecture indexing**: ZeroGPU first, CPU fallback if the GPU task fails or the quota is used up.
+
+## 7b. Prompt sets (chosen in the UI)
+
+| Set | File | Use | Retrieval |
+|---|---|---|---|
+| Prompt-1 (default) | `rag/prompts.py` | Concise cited answers (sections 2–3 above) | top 6 passages, ~4k tokens |
+| Prompt-2 | `rag/prompts_v2.py` | Connected explanations, comparisons, scenarios, cross-session reasoning, labelled inferences | top 8 passages, ~6k tokens |
+
+The Ask tab has an "Answer style" dropdown; the Admin tab picks which set's section prompt titles and
+summarises a lecture at indexing time. Both sets keep the rules: lecture evidence only, `(Lecture N @ HH:MM:SS)`
+citations, and the exact "not found" sentence.
 
 ## 8. Access
 

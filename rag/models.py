@@ -31,6 +31,7 @@ except ImportError:  # Local runs.
         return f
 
 _lock = threading.Lock()
+LAST_DEVICE = "cpu"  # where the most recent embed()/rerank() actually ran
 _embedder = None
 _reranker = None
 
@@ -102,11 +103,17 @@ def _rerank_gpu(pairs: list[list[str]]) -> np.ndarray:
 
 def _gpu_then_cpu(gpu_fn, cpu_fn, *args):
     """Try ZeroGPU; on any failure (quota, abort, timeout) run the same work on CPU."""
+    global LAST_DEVICE
     if ZERO_GPU:
         try:
-            return gpu_fn(*args)
+            out = gpu_fn(*args)
+            LAST_DEVICE = "ZeroGPU"
+            return out
         except Exception as e:  # noqa: BLE001
             log.warning("ZeroGPU failed (%s: %s); falling back to CPU.", type(e).__name__, e)
+            LAST_DEVICE = f"CPU (ZeroGPU failed: {type(e).__name__})"
+    else:
+        LAST_DEVICE = "CPU"
     return cpu_fn(*args)
 
 
@@ -121,6 +128,7 @@ def embed(texts: list[str], batch_size: int = 16, prefer_gpu: bool = False) -> n
         out = _gpu_then_cpu(_encode_gpu, cpu, texts, batch_size)
     else:
         out = cpu(texts, batch_size)
+        globals()["LAST_DEVICE"] = "CPU"
     return np.asarray(out, dtype=np.float32)
 
 

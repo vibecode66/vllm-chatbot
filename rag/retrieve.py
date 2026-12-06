@@ -6,13 +6,20 @@ from dataclasses import dataclass, field
 
 from . import config, db, models
 from .bm25 import BM25Index
+from .chunking import strip_markers
 from .parsing import sec_to_ts
 
 INDEX = BM25Index()
+LECTURE_TITLES: dict[int, str] = {}
 
 
 def refresh_index() -> int:
     INDEX.build(db.all_chunks())
+    try:
+        LECTURE_TITLES.clear()
+        LECTURE_TITLES.update({l["lecture_no"]: l["title"] for l in db.list_lectures()})
+    except Exception:  # noqa: BLE001 - titles are optional context
+        pass
     return len(INDEX.chunks)
 
 
@@ -51,7 +58,7 @@ def rrf(rank_lists: list[list[int]], k: int = config.RRF_K) -> list[int]:
     return sorted(scores, key=scores.get, reverse=True)
 
 
-def _expand(top: list[dict]) -> list[ContextBlock]:
+def _expand(top: list[dict], budget: int = config.CONTEXT_TOKEN_BUDGET) -> list[ContextBlock]:
     """Add ±N neighbours, merge adjacent chunks of the same lecture, keep within token budget."""
     wanted: dict[tuple[int, int], float] = {}
     for c in top:
@@ -62,7 +69,7 @@ def _expand(top: list[dict]) -> list[ContextBlock]:
                 wanted[key] = max(wanted.get(key, 0.0), score)
 
     # Respect budget: keep highest-scoring chunks first.
-    budget, kept = config.CONTEXT_TOKEN_BUDGET, []
+    kept = []
     for key in sorted(wanted, key=wanted.get, reverse=True):
         t = INDEX.by_pos[key]["token_count"]
         if budget - t < 0 and kept:
@@ -86,7 +93,8 @@ def _expand(top: list[dict]) -> list[ContextBlock]:
     return blocks
 
 
-def retrieve(query: str, lecture_no: int | None = None) -> Retrieval:
+def retrieve(query: str, lecture_no: int | None = None, top_n: int = config.RERANK_TOP_N,
+             budget: int = config.CONTEXT_TOKEN_BUDGET) -> Retrieval:
     if not INDEX.chunks:
         refresh_index()
     if not INDEX.chunks:
@@ -105,9 +113,9 @@ def retrieve(query: str, lecture_no: int | None = None) -> Retrieval:
     if not candidates:
         return Retrieval(query, [], sections, 0.0, [])
 
-    scores = models.rerank(query, [f"{c['header']}\n{c['text']}" for c in candidates])
+    scores = models.rerank(query, [f"{c['header']}\n{strip_markers(c['text'])}" for c in candidates])
     ranked = sorted(({**c, "_score": s} for c, s in zip(candidates, scores)),
                     key=lambda c: c["_score"], reverse=True)
-    top = ranked[: config.RERANK_TOP_N]
+    top = ranked[:top_n]
     top_score = top[0]["_score"] if top else 0.0
-    return Retrieval(query, _expand(top), sections, top_score, ranked)
+    return Retrieval(query, _expand(top, budget), sections, top_score, ranked)

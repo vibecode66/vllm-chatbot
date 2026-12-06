@@ -5,6 +5,7 @@ Breakpoints go where the embedding distance between neighbouring windows of unit
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable
 
@@ -12,6 +13,26 @@ import numpy as np
 
 from . import config
 from .parsing import Unit, sec_to_ts
+
+# Inline "[HH:MM:SS]" markers let the LLM cite the exact moment, not just the chunk start.
+MARKER_GAP_SEC = 45
+MARKER_RE = re.compile(r"\[\d{2}:\d{2}:\d{2}\]\s*")
+
+
+def strip_markers(text: str) -> str:
+    """Text without inline timestamps (used for embeddings, BM25 and reranking)."""
+    return MARKER_RE.sub("", text)
+
+
+def with_markers(units: list[Unit]) -> str:
+    parts, last = [], None
+    for u in units:
+        if last is None or u.start_sec - last >= MARKER_GAP_SEC:
+            parts.append(f"[{sec_to_ts(u.start_sec)}] {u.text}")
+            last = u.start_sec
+        else:
+            parts.append(u.text)
+    return " ".join(parts)
 
 
 @dataclass
@@ -91,7 +112,7 @@ def semantic_chunks(
         while n > 0 and o - 1 >= 0 and taken + tok[o - 1] <= overlap_budget:
             o -= 1
             taken += tok[o]
-        text = " ".join(u.text for u in units[o: e + 1])
+        text = with_markers(units[o: e + 1])
         chunks.append(Chunk(
             chunk_no=n,
             text=text,

@@ -15,6 +15,14 @@ def fake_embed(texts):  # hashed bag-of-words, normalised
 
 def count(t): return int(len(t.split()) * 1.33) + 1
 
+from rag.parsing import parse_transcript_full
+from rag.chunking import strip_markers
+for extra in sys.argv[2:]:  # other transcript layouts: timestamps must parse and increase
+    t = parse_transcript_full(extra)
+    assert len({u.start_sec for u in t.units}) > len(t.units) // 2, extra
+    assert all(t.units[i].start_sec <= t.units[i + 1].start_sec for i in range(len(t.units) - 1)), extra
+    print(f"{extra.split('/')[-1]}: {t.layout}, {len(t.units)} units, title={t.title!r}")
+
 path = sys.argv[1]
 units = parse_transcript(path)
 assert units and all(u.start_sec <= u.end_sec for u in units)
@@ -24,6 +32,8 @@ sizes = [c.token_count for c in chunks]
 print(f"units={len(units)} chunks={len(chunks)} tokens min/avg/max={min(sizes)}/{sum(sizes)//len(sizes)}/{max(sizes)}")
 print("span", chunks[0].start_ts, "->", chunks[-1].end_ts)
 assert max(sizes) <= 600 * 1.2, "chunk too large"
+assert all(c.text.startswith("[") for c in chunks), "each chunk should start with a [HH:MM:SS] marker"
+assert "[" not in strip_markers(chunks[5].text)[:1]
 words_in = sum(len(u.text.split()) for u in units)
 print("words kept", words_in)
 idx = BM25Index()

@@ -13,9 +13,11 @@ from rag import config, db
 from rag.answer import answer_stream
 from rag.ingest import ingest_file
 from rag.parsing import guess_lecture_no
+from rag.prompts import DEFAULT_PROMPT, PROMPT_SETS
 from rag.retrieve import refresh_index
 
 ALL = "All lectures"
+PROMPT_CHOICES = [(v["label"], k) for k, v in PROMPT_SETS.items()]
 
 
 def _text(content) -> str:
@@ -36,7 +38,7 @@ def _lecture_choices() -> list[str]:
         return [ALL]
 
 
-def chat(message, history, lecture_choice):
+def chat(message, history, lecture_choice, prompt_choice=DEFAULT_PROMPT):
     question = _text(message).strip()
     if not question:
         yield "Please type a question."
@@ -46,7 +48,7 @@ def chat(message, history, lecture_choice):
     if lecture_choice and lecture_choice != ALL:
         lecture_no = int(lecture_choice.split(":")[0].replace("Lecture", "").strip())
     try:
-        yield from answer_stream(question, hist, lecture_no)
+        yield from answer_stream(question, hist, lecture_no, prompt_choice)
     except Exception as e:  # noqa: BLE001
         yield f"Sorry, something went wrong: {type(e).__name__}: {e}"
 
@@ -70,7 +72,7 @@ def suggest_number(file):
     return gr.update(value=n) if n is not None else gr.update()
 
 
-def do_ingest(admin_pw, file, lecture_no, title):
+def do_ingest(admin_pw, file, lecture_no, title, prompt_choice=DEFAULT_PROMPT):
     if not _is_admin(admin_pw):
         yield "Wrong admin password.", gr.update(), gr.update()
         return
@@ -87,7 +89,7 @@ def do_ingest(admin_pw, file, lecture_no, title):
 
     def work():
         try:
-            ingest_file(file, int(lecture_no), title, log=q.put)
+            ingest_file(file, int(lecture_no), title, log=q.put, prompt_set=prompt_choice)
             n = refresh_index()
             q.put(f"Search index refreshed ({n} chunks across all lectures).")
         except Exception as e:  # noqa: BLE001
@@ -130,13 +132,18 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
         "with the lecture and timestamp for every point."
     )
     with gr.Tab("Ask"):
-        lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in")
+        with gr.Row():
+            lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in", scale=1)
+            prompt_choice = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT, label="Answer style",
+                                        scale=1)
         gr.ChatInterface(
             fn=chat,
-            additional_inputs=[lecture_filter],
-            examples=[["What is vLLM and why is it used?", ALL],
-                      ["How does the KV cache affect memory?", ALL],
-                      ["What is the course schedule?", ALL]],
+            additional_inputs=[lecture_filter, prompt_choice],
+            examples=[["What is vLLM and why is it used?", ALL, "Prompt-1"],
+                      ["How does the KV cache affect memory?", ALL, "Prompt-1"],
+                      ["Compare how vLLM and SGLang manage the KV cache.", ALL, "Prompt-2"],
+                      ["What should I consider when a single user has many turns in a conversation?",
+                       ALL, "Prompt-2"]],
             fill_height=True,
         )
     with gr.Tab("Admin"):
@@ -147,7 +154,9 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             up_file = gr.File(label="Transcript", file_types=[".docx", ".txt"], type="filepath")
             with gr.Column():
                 up_no = gr.Number(label="Lecture number", precision=0)
-                up_title = gr.Textbox(label="Title (optional — auto-generated if empty)")
+                up_title = gr.Textbox(label="Title (optional — taken from the file header if empty)")
+                up_prompt = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT,
+                                        label="Prompt for section titles and summaries")
                 up_btn = gr.Button("Index lecture", variant="primary")
         up_log = gr.Textbox(label="Progress", lines=10, interactive=False)
         table = gr.Dataframe(headers=["Lecture", "Title", "File", "Chunks", "Indexed at"],
@@ -157,7 +166,7 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             del_btn = gr.Button("Delete lecture", variant="stop")
 
         up_file.change(suggest_number, up_file, up_no)
-        up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title], [up_log, table, lecture_filter])
+        up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title, up_prompt], [up_log, table, lecture_filter])
         del_btn.click(do_delete, [admin_pw, del_no], [up_log, table, lecture_filter])
 
 
