@@ -29,8 +29,8 @@ The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 | **Hybrid search** | BM25 keyword search + vector search (pgvector HNSW) fused with Reciprocal Rank Fusion, then reranked by a cross-encoder. |
 | **Two answer styles** | **Prompt-1**: concise cited answers. **Prompt-2**: connected explanations, comparisons, scenarios and cross-session reasoning with labelled inferences. Pick it in the *Answer style* dropdown. |
 | **Lecture filter** | Search all lectures or one lecture (*Search in*). |
-| **Voice conversation (hands-free)** | Press **🎙️ Start conversation** once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud in a short spoken form** (2–4 sentences), then listens again by itself. Say **"stop"** / **"goodbye"** or press **⏹ End conversation** to finish. The mic is off while it speaks. |
-| **Dictation** | The 🎤 recorder below the box turns speech into text in the question box so you can check it and press Enter. |
+| **Voice conversation (hands-free)** | Press **🎙️ Start conversation** (the button below the recorder; it turns red and reads **⏹ End conversation** while running) once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud in a short spoken form** (2–4 sentences), then listens again by itself. Say **"stop"** / **"goodbye"** or press the button again to finish. The mic is off while it speaks. |
+| **Dictation** | The 🎤 recorder below the question box turns speech into text in the box so you can check it and press Enter. Shortcut: **press Ctrl twice quickly** to start/stop recording. |
 | **Question log** | Every question (typed, dictated or from a conversation) is saved in Supabase with the answer, prompt, sources, user and time. Admins can view it or download a CSV in the **Admin** tab. |
 | **Admin upload** | Upload a transcript (`.docx` / `.txt`), pick the lecture number and the prompt for section titles; progress shows each step, its time, and whether ZeroGPU or CPU was used. Re-uploading a lecture number replaces it; tick **Re-index even if unchanged** to redo a file that is already indexed (e.g. after section titles fell back to "Part N"). |
 | **Timing line** | Under each answer: `⏱ rewrite · embed · search · rerank · first word · writing · total`. |
@@ -83,11 +83,14 @@ Speaker labels are removed and header lines are never used as timestamps.
 
 - **Ask**: type a question and press Enter (or **Send**), or record it with 🎤.
   Choose *Search in* and *Answer style* first if needed. Examples fill the box; then press Send.
+- **Layout**: question box + **Send**; below it the dictation recorder + **Clear chat**; below that the
+  single **Start / End conversation** button and its status line.
 - **Voice conversation**: press **🎙️ Start conversation**, allow the microphone, ask your question and
   pause. The status line shows *Listening → Thinking → Speaking*. After the spoken reply it listens
-  again. Say "stop" or press **⏹ End conversation** to finish. Use headphones in a noisy room.
+  again. Say "stop" or press the (red) **⏹ End conversation** button to finish. Use headphones in a noisy room.
   The first question after the Space starts can take longer while the speech model loads.
-- **Dictation**: press **Record** under the question box, speak, press **Stop**, check the text, press Enter.
+- **Dictation**: press **Record** under the question box (or **double-press Ctrl**), speak, press **Stop**
+  (or double-press Ctrl again), check the text, press Enter.
 - **Admin**: enter the admin password, then upload/replace/delete lectures, or open
   **Question log** → *Show recent questions* / *Download all as CSV*.
 

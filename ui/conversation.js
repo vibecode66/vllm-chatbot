@@ -10,6 +10,15 @@ window.vllmConv = {
   idleMs: 20000,     // restart quietly if nobody speaks for this long
   maxMs: 60000,      // longest single question
 
+  setButton(on) {
+    const b = document.querySelector('#vllm-conv-btn');
+    if (!b) return;
+    b.textContent = on ? '⏹ End conversation' : '🎙️ Start conversation';
+    b.classList.toggle('vllm-on', on);
+  },
+
+  toggle() { if (this.active) this.stop(); else this.start(); },
+
   status(text) {
     const el = document.querySelector('#vllm-status');
     if (el) el.innerHTML = `<div class="vllm-status-text">${text}</div>`;
@@ -32,12 +41,14 @@ window.vllmConv = {
     this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)();
     await this.ctx.resume();
     this.active = true;
+    this.setButton(true);
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     this.clickListen();
   },
 
   stop(message) {
     this.active = false;
+    this.setButton(false);
     clearTimeout(this.timer);
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     this.status(message || 'Conversation ended. Press <b>Start conversation</b> to talk again.');
@@ -145,3 +156,21 @@ window.vllmConv = {
     setTimeout(go, 400);
   },
 };
+
+// Double-press Ctrl: start/stop the dictation recorder (the 🎤 box under the question box).
+(() => {
+  let last = 0;
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Control' || e.repeat) return;
+    const now = performance.now();
+    if (now - last < 400) {
+      last = 0;
+      const mic = document.querySelector('#vllm-mic');
+      if (!mic) return;
+      const btn = [...mic.querySelectorAll('button')].find((b) => /record|stop/i.test(b.textContent || b.ariaLabel || ''));
+      if (btn) btn.click();
+    } else {
+      last = now;
+    }
+  });
+})();

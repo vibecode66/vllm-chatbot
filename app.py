@@ -31,7 +31,13 @@ _STT_POOL = ThreadPoolExecutor(max_workers=2)
 # recording, speaking the reply, and listening again.
 HEAD = "<script>\n" + (Path(__file__).parent / "ui" / "conversation.js").read_text(encoding="utf-8") + "\n</script>"
 CSS = """
-#vllm-status .vllm-status-text { font-size: 1.05rem; padding: 6px 2px; }
+#vllm-title h1 { color: #4ADE80 !important; }
+#vllm-status .vllm-status-text { font-size: 0.95rem; padding: 2px 2px; opacity: 0.85; }
+.vllm-row { align-items: flex-start !important; }
+.vllm-side-btn { height: 44px !important; max-height: 44px; align-self: flex-start; }
+#vllm-conv-btn { height: 44px; }
+.vllm-spacer { visibility: hidden; }
+#vllm-conv-btn.vllm-on { background: #dc2626 !important; color: #fff !important; border-color: #dc2626 !important; }
 """
 PROMPT_CHOICES = [(v["label"], k) for k, v in PROMPT_SETS.items()]
 
@@ -244,7 +250,8 @@ def login(username: str, password: str) -> bool:
 
 with gr.Blocks(title="vLLM Lecture Assistant") as demo:
     gr.Markdown(
-        "# vLLM & SGLang Engineering — Lecture Assistant\n"
+        "# vLLM & SGLang Engineering — Lecture Assistant\n", elem_id="vllm-title")
+    gr.Markdown(
         "Ask about the course lectures. Answers come **only** from the lecture transcripts, "
         "with the lecture and timestamp for every point."
     )
@@ -253,21 +260,20 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in", scale=2)
             prompt_choice = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT, label="Answer style",
                                         scale=2)
-        with gr.Row(equal_height=True):
-            start_btn = gr.Button("🎙️ Start conversation", variant="primary", scale=1)
-            end_btn = gr.Button("⏹ End conversation", variant="stop", scale=1)
-            status = gr.HTML('<div class="vllm-status-text">Hands-free: press <b>Start conversation</b>, '
-                             'ask, pause, listen to the answer, ask again. Say "stop" or press End to finish.</div>',
-                             elem_id="vllm-status", scale=4)
-        chatbot = gr.Chatbot(height=520, label="Chat", render_markdown=True)
-        with gr.Row():
+        chatbot = gr.Chatbot(height=480, label="Chat", render_markdown=True)
+        with gr.Row(elem_classes="vllm-row"):
             question_box = gr.Textbox(placeholder="Type your question and press Enter, or record below…",
                                       show_label=False, scale=8, autofocus=True)
-            send_btn = gr.Button("Send", variant="primary", scale=1)
-        with gr.Row():
-            mic = gr.Audio(sources=["microphone"], type="filepath", format="wav", scale=4,
-                           label="🎤 Dictate a question into the box (check it, then press Enter)")
-            clear_btn = gr.Button("🗑 Clear chat", scale=1)
+            send_btn = gr.Button("Send", variant="primary", scale=1, min_width=120, elem_classes="vllm-side-btn")
+        with gr.Row(elem_classes="vllm-row"):
+            mic = gr.Audio(sources=["microphone"], type="filepath", format="wav", scale=8,
+                           label="🎤 Dictate a question (double-press Ctrl to start/stop)", elem_id="vllm-mic")
+            clear_btn = gr.Button("🗑 Clear chat", scale=1, min_width=120, elem_classes="vllm-side-btn")
+        with gr.Row(elem_classes="vllm-row"):
+            conv_btn = gr.Button("🎙️ Start conversation", variant="secondary", elem_id="vllm-conv-btn", scale=8)
+            gr.Button("", scale=1, min_width=120, elem_classes=["vllm-side-btn", "vllm-spacer"], interactive=False)
+        status = gr.HTML('<div class="vllm-status-text">Hands-free: start, ask, pause, hear the answer, '
+                         'ask again. Say "stop" or press the button to finish.</div>', elem_id="vllm-status")
         speak_box = gr.Textbox(visible="hidden", elem_id="vllm-speak")
         conv_audio = gr.Textbox(visible="hidden", elem_id="vllm-audio")
         listen_btn = gr.Button("listen", visible="hidden", elem_id="vllm-listen")
@@ -290,8 +296,7 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
         mic.stop_recording(voice_to_text, [mic, question_box], [question_box, mic, input_mode])
 
         # Hands-free conversation loop (browser side in ui/conversation.js).
-        start_btn.click(None, None, None, js="() => { window.vllmConv.start(); }")
-        end_btn.click(None, None, None, js="() => { window.vllmConv.stop(); }")
+        conv_btn.click(None, None, None, js="() => { window.vllmConv.toggle(); }")
         listen_btn.click(conv_hear, [conv_audio, chatbot], [chatbot, input_mode, conv_state, speak_box],
                          js="async (a, h) => [await window.vllmConv.listen(), h]") \
             .then(answer, answer_inputs, answer_outputs)
