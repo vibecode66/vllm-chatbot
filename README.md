@@ -13,44 +13,122 @@ short_description: Q&A over the vLLM & SGLang course lectures
 
 # vLLM & SGLang Engineering — Lecture Assistant
 
-A RAG chatbot that answers questions about the course lectures **only** from the lecture
-transcripts, citing the lecture and timestamp for every point. See [AGENT.md](AGENT.md) for the
-full specification.
+A chatbot for the **vLLM & SGLang Engineering** course (Vizuara, on Maven). It answers questions
+**only from the lecture transcripts** and cites the lecture and timestamp for every point, e.g.
+`(Lecture 4 @ 00:21:44)`. If the lectures don't cover something it says
+*"This information was not found in the lectures."*
 
-**Pipeline:** transcript → semantic, time-aware chunks (350–500 tokens, 15% overlap) → LLM section
-titles/summaries → bge-m3 embeddings → Supabase pgvector (HNSW) + in-memory BM25 →
-RRF fusion → bge-reranker-v2-m3 → Kimi K2.6 (OpenRouter) with a grounded, cited answer.
+The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 
-## Layout
+## Features
+
+| Feature | What it does |
+|---|---|
+| **Grounded, cited answers** | Every fact comes from retrieved lecture passages and carries `(Lecture N @ HH:MM:SS)`; a **Sources** list follows each answer. |
+| **Exact timestamps** | Chunks contain inline `[HH:MM:SS]` markers about every 45 s, so citations point to the moment the lecturer said it. |
+| **Hybrid search** | BM25 keyword search + vector search (pgvector HNSW) fused with Reciprocal Rank Fusion, then reranked by a cross-encoder. |
+| **Two answer styles** | **Prompt-1**: concise cited answers. **Prompt-2**: connected explanations, comparisons, scenarios and cross-session reasoning with labelled inferences. Pick it in the *Answer style* dropdown. |
+| **Lecture filter** | Search all lectures or one lecture (*Search in*). |
+| **Voice questions** | Record a question with the 🎤 recorder; it is transcribed (Whisper) into the question box so you can check it and press Enter. |
+| **Voice mode** | Tick **🔊 Voice mode**: the question is sent as soon as you stop recording, the answer appears in the chat **and is read aloud** (citations, sources and timings are skipped when reading). **⏹ Stop reading aloud** stops it; recording a new question also stops it. |
+| **Question log** | Every question (typed or spoken) is saved in Supabase with the answer, prompt, sources, user and time. Admins can view it or download a CSV in the **Admin** tab. |
+| **Admin upload** | Upload a transcript (`.docx` / `.txt`), pick the lecture number and the prompt for section titles; progress shows each step, its time, and whether ZeroGPU or CPU was used. Re-uploading a lecture number replaces it. |
+| **Timing line** | Under each answer: `⏱ rewrite · embed · search · rerank · first word · writing · total`. |
+| **Password access** | Class password for students; separate admin password for uploads, deletes and the question log. |
+
+## How it works
 
 ```
-app.py                 Gradio UI (Ask tab, Admin upload tab, password login)
-rag/parsing.py         .docx/.txt transcript -> cleaned sentence units with timestamps
-rag/chunking.py        semantic + time-aware chunking
-rag/ingest.py          sections (LLM), embeddings, Supabase writes
-rag/bm25.py            BM25 keyword index
-rag/retrieve.py        vector + BM25 -> RRF -> rerank -> neighbour expansion
-rag/answer.py          condense question, build context, stream answer + sources
-rag/prompts.py         system prompt and other prompts
-supabase/001_init.sql  database schema (run once in the Supabase SQL editor)
-eval/                  gold questions + retrieval evaluation
+Upload (Admin) ─► parse transcript ─► semantic, time-aware chunks (350–500 tokens, 15% overlap,
+                  [HH:MM:SS] markers) ─► LLM section titles + summaries ─► bge-m3 embeddings ─► Supabase
+
+Question ─► (voice: Whisper) ─► rewrite follow-ups ─► BM25 + HNSW vector search ─► RRF fusion
+         ─► bge-reranker-v2-m3 ─► ±1 neighbouring chunks + section summaries
+         ─► LLM (OpenRouter) with Prompt-1 or Prompt-2 ─► streamed, cited answer
+         ─► chat window (+ read aloud in voice mode) ─► question log
 ```
+
+| Part | Technology |
+|---|---|
+| UI and hosting | Gradio 6 on Hugging Face Space `sureshhugf/vllm-chatbot` (ZeroGPU hardware) |
+| Database | Supabase Postgres + pgvector |
+| LLM | OpenRouter — `deepseek/deepseek-v4-flash-0731` (set in Space variables) |
+| Embeddings / reranker | `BAAI/bge-m3` / `BAAI/bge-reranker-v2-m3` (CPU for chat; ZeroGPU first for indexing) |
+| Speech to text | faster-whisper `base.en` on the Space CPU, with course vocabulary as hotwords |
+| Text to speech | The browser's built-in speech voices (Edge/Windows "Natural" voices are used when available) |
+| Deploy | GitHub `vibecode66/vllm-chatbot` → GitHub Action → Hugging Face Space |
+
+## Supported transcript formats
+
+Detected automatically per file:
+
+- **Maven export (Sessions 1+)** — `[00:01:51] Team Vizuara: Hello everyone…`, with a header
+  (`title`, `Date:`, `Source:`, `Lines | Span`). The title and date become the lecture title.
+- **Lecture-0 style** — `Hello everyone… 00:02:39` (time at the end of the line).
+
+Speaker labels are removed and header lines are never used as timestamps.
 
 ## One-time setup
 
-1. Supabase → SQL Editor → paste `supabase/001_init.sql` → Run.
-2. Hugging Face Space secrets: `OPENROUTER_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`,
-   `APP_PASSWORD`, `ADMIN_PASSWORD`. Variables: `LLM_MODEL`, `LLM_FAST_MODEL`, `LLM_BATCH_MODEL`.
-3. GitHub repo secret `HF_TOKEN` (write token) — pushes to `main` deploy to the Space.
+1. **Supabase** → SQL Editor → run `supabase/001_init.sql` (lectures, sections, chunks, search
+   functions, permissions), then `supabase/002_questions.sql` (question log).
+2. **Hugging Face Space** → Settings → Variables and secrets:
+   - Secrets: `OPENROUTER_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `APP_PASSWORD`, `ADMIN_PASSWORD`
+   - Variables: `LLM_MODEL`, `LLM_FAST_MODEL`, `LLM_BATCH_MODEL` (e.g. `deepseek/deepseek-v4-flash-0731`)
+3. **GitHub** repo secrets: `HF_TOKEN` (write token; pushes to `main` deploy the Space).
+   Optional: `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` for the daily keep-awake ping.
 
-## Adding a lecture
+## Using the app
 
-Open the app → **Admin** tab → admin password → upload `Lecture-N.docx` → **Index lecture**.
+- **Ask**: type a question and press Enter (or **Send**), or record it with 🎤.
+  Choose *Search in* and *Answer style* first if needed. Examples fill the box; then press Send.
+- **Voice mode**: tick 🔊, press **Record**, speak, press **Stop**. The answer is shown and read aloud.
+  The browser asks for microphone permission the first time. The first recording after the Space
+  starts can take longer while the speech model loads.
+- **Admin**: enter the admin password, then upload/replace/delete lectures, or open
+  **Question log** → *Show recent questions* / *Download all as CSV*.
 
-## Evaluation
+## Settings (Space variables — no code change needed)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_MODEL` / `LLM_FAST_MODEL` / `LLM_BATCH_MODEL` | `deepseek/deepseek-v4-flash-0731` | Answer / question-rewrite / indexing models on OpenRouter |
+| `LLM_REASONING` | `none` | Hidden model "thinking": `none` is fastest; `low`/`medium` for harder cross-session questions |
+| `LLM_PROVIDER_SORT` | `latency` | Route to the fastest provider of the model |
+| `CHAT_DEVICE` | `cpu` | `gpu` = try ZeroGPU first for chat, CPU fallback |
+| `RERANK_CANDIDATES` / `RERANK_MAX_LENGTH` | `15` / `384` | Reranker work per question |
+| `RERANK_MIN_SCORE` | `0.05` | Below this the bot answers "not found" without calling the LLM |
+| `WHISPER_MODEL` | `base.en` | Speech model: `tiny.en` (fastest) … `medium.en` (most accurate) |
+| `SHOW_TIMINGS` | `1` | Show the ⏱ timing line under answers |
+| `CPU_THREADS` | auto | Override the CPU thread count |
+
+## Repository layout
+
+```
+app.py                    Gradio UI: Ask (chat, voice, voice mode), Admin (upload, question log)
+AGENT.md                  Specification and rules
+rag/parsing.py            Transcript parsing (both formats) -> sentence units with timestamps
+rag/chunking.py           Semantic, time-aware chunking with [HH:MM:SS] markers
+rag/ingest.py             Sections (LLM), embeddings, Supabase writes, progress log
+rag/bm25.py               BM25 keyword index
+rag/retrieve.py           Vector + BM25 -> RRF -> rerank -> neighbour expansion (+ stage timings)
+rag/answer.py             Question rewrite, context, streamed answer, sources, timings
+rag/prompts.py            Prompt-1 and the prompt-set registry
+rag/prompts_v2.py         Prompt-2
+rag/models.py             Embedding/reranker models, CPU / ZeroGPU selection
+rag/speech.py             Speech-to-text (Whisper) and text cleaning for reading aloud
+rag/qlog.py               Question log (write, list, CSV export)
+rag/llm.py, db.py, config.py
+supabase/001_init.sql     Core schema
+supabase/002_questions.sql Question log table
+eval/                     Gold questions + retrieval evaluation (Recall@5, MRR)
+tests/                    Offline tests
+```
+
+## Evaluation and tests
 
 ```bash
 pip install -r requirements.txt
-export SUPABASE_URL=... SUPABASE_SERVICE_KEY=...
-python -m eval.run_eval            # Recall@5 and MRR against eval/gold_questions.jsonl
+python -m tests.test_pipeline path/to/Lecture-0.docx path/to/Session-4.docx   # offline checks
+SUPABASE_URL=... SUPABASE_SERVICE_KEY=... python -m eval.run_eval              # Recall@5, MRR
 ```

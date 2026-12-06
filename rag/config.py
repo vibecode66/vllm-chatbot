@@ -28,8 +28,8 @@ EMBED_MODEL = _env("EMBED_MODEL", "BAAI/bge-m3")
 RERANK_MODEL = _env("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 EMBED_DIM = 1024
 
-# Speech-to-text for spoken questions (faster-whisper on CPU): tiny.en | base.en | small.en | medium.en
-WHISPER_MODEL = _env("WHISPER_MODEL", "small.en")
+# Speech-to-text (faster-whisper on CPU): tiny.en | base.en (default, fast) | small.en | medium.en
+WHISPER_MODEL = _env("WHISPER_MODEL", "base.en")
 WHISPER_LANGUAGE = _env("WHISPER_LANGUAGE", "en")
 
 # Chunking (tokens are bge-m3 tokens when the tokenizer is loaded, else ~1.33 x words)
@@ -55,3 +55,22 @@ CONTEXT_TOKEN_BUDGET = int(_env("CONTEXT_TOKEN_BUDGET", "4000"))
 SECTION_TOP_K = 2
 
 NOT_FOUND_MESSAGE = "This information was not found in the lectures."
+
+
+def cpu_threads() -> int:
+    """CPUs this container may actually use (os.cpu_count() reports the whole host on Spaces)."""
+    import os
+
+    n = os.cpu_count() or 1
+    try:
+        n = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        pass
+    try:  # cgroup v2 quota, e.g. "200000 100000" -> 2 CPUs
+        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()
+        if quota != "max":
+            n = min(n, max(1, int(int(quota) / int(period))))
+    except (OSError, ValueError):
+        pass
+    limit = int(os.environ.get("CPU_THREADS", "0") or 0)
+    return max(1, min(limit or n, 8))

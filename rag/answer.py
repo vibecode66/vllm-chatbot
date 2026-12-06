@@ -47,15 +47,25 @@ def sources_md(r: Retrieval) -> str:
 
 
 def answer_stream(question: str, history: list[dict] | None = None,
-                  lecture_no: int | None = None, prompt_set: str | None = None) -> Iterator[str]:
-    """Yields the growing answer text (Gradio streaming style)."""
+                  lecture_no: int | None = None, prompt_set: str | None = None,
+                  meta: dict | None = None) -> Iterator[str]:
+    """Yields the growing answer text (Gradio streaming style).
+
+    If `meta` is given it is filled with details for the question log: search_query, top_score,
+    not_found, sources, total_sec.
+    """
+    meta = meta if meta is not None else {}
     ps = get_prompt_set(prompt_set)
     t0 = time.perf_counter()
     query = condense(question, history or [], ps["condense"])
     t_condense = time.perf_counter() - t0
+    meta["search_query"] = query
     r = retrieve(query, lecture_no, top_n=ps["top_n"], budget=ps["budget"])
     t_retrieved = time.perf_counter()
+    meta["top_score"] = round(float(r.top_score), 4)
+    meta["sources"] = "; ".join(b.span for b in sorted(r.blocks, key=lambda b: (b.lecture_no, b.start_sec)))
     if not r.blocks or r.top_score < config.RERANK_MIN_SCORE:
+        meta.update(not_found=True, sources="", total_sec=round(time.perf_counter() - t0, 2))
         yield config.NOT_FOUND_MESSAGE
         return
 
@@ -75,8 +85,10 @@ def answer_stream(question: str, history: list[dict] | None = None,
     if not text.strip():
         yield "The model returned an empty answer. Please ask again."
         return
-    if config.NOT_FOUND_MESSAGE.lower() not in text.lower()[:120]:
+    meta["not_found"] = config.NOT_FOUND_MESSAGE.lower() in text.lower()[:120]
+    if not meta["not_found"]:
         text += sources_md(r)
+    meta["total_sec"] = round(time.perf_counter() - t0, 2)
     if config.SHOW_TIMINGS:
         end = time.perf_counter()
         rt = r.timings

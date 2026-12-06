@@ -31,7 +31,7 @@ def get_model():
             from faster_whisper import WhisperModel
 
             _model = WhisperModel(config.WHISPER_MODEL, device="cpu", compute_type="int8",
-                                  cpu_threads=max(1, os.cpu_count() or 1))
+                                  cpu_threads=config.cpu_threads())
     return _model
 
 
@@ -69,3 +69,28 @@ def _fix_terms(text: str) -> str:
 
 def warmup() -> None:
     get_model()
+
+
+# --- reading answers aloud (voice mode) ----------------------------------------------------------
+
+_CITE_RE = re.compile(r"\((?:[^()]*?Lecture \d+ @[^()]*?)\)")
+
+
+def speakable(answer: str) -> str:
+    """Answer text cleaned for text-to-speech: no citations, sources list, timings or markdown."""
+    t = answer.split("\n\n**Sources**")[0]
+    t = re.sub(r"<sub>.*?</sub>", "", t, flags=re.DOTALL)
+    t = _CITE_RE.sub("", t)
+    t = re.sub(r"```.*?```", " (code shown on screen) ", t, flags=re.DOTALL)
+    t = re.sub(r"^[ \t]*\|?[ \t]*:?-{3,}.*$", "", t, flags=re.MULTILINE)      # table separator rows
+    t = re.sub(r"^[ \t]*\|(.*)\|[ \t]*$", r"\1", t, flags=re.MULTILINE)  # outer table pipes
+    t = t.replace("|", ", ")
+    t = re.sub(r"^\s{0,3}#{1,6}\s*", "", t, flags=re.MULTILINE)          # headings
+    t = re.sub(r"^\s*[-*•]\s+", "", t, flags=re.MULTILINE)               # bullets
+    t = re.sub(r"[*_`>#]", "", t)
+    t = re.sub(r"\s*,\s*,+", ",", t)
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\s*\n\s*", ". ", t.strip())
+    t = re.sub(r"\s+([.,;:])", r"\1", t)
+    t = re.sub(r"([.,])[.,]+", r"\1", t)
+    return t.strip(" .,") + ("." if t.strip() else "")

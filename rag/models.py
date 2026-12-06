@@ -39,7 +39,7 @@ _reranker = None
 def _setup_torch() -> None:
     import torch
 
-    torch.set_num_threads(max(1, os.cpu_count() or 1))
+    torch.set_num_threads(config.cpu_threads())
 
 
 def get_embedder():

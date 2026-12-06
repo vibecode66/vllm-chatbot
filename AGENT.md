@@ -133,6 +133,17 @@ Chat calls retry once after 1 s (no long backoff); indexing calls keep the longe
 - Course vocabulary (vLLM, SGLang, KV cache, PagedAttention, TTFT, …) is passed as hotwords, and common
   mis-hearings ("v llm", "sg lang", "k v cash") are corrected.
 
+## 7e. Voice mode and question log
+
+- **Voice mode** (Ask tab checkbox): after recording stops, the transcript is sent automatically; the
+  answer streams into the chat and, when complete, is read aloud with the browser's speech synthesis.
+  `rag/speech.speakable()` removes citations, the Sources list, timings and markdown before reading.
+  Stop button and a new recording stop the reading. With voice mode off, the transcript only fills the box.
+- **Question log**: every answered question is written to Supabase `questions`
+  (`supabase/002_questions.sql`) in a background thread: user, input mode (typed/voice), prompt set,
+  lecture filter, question, rewritten search query, answer, sources, top rerank score, not-found flag,
+  total seconds, model, error. Logging never blocks or breaks an answer. Admin tab: view or CSV export.
+
 ## 8. Access
 
 - Classmates open the app with `APP_PASSWORD`.

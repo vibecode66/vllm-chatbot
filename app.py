@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import hmac
+import json
 import queue
 import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from pathlib import Path
 
 from rag import models  # noqa: F401  (import first: sets up ZeroGPU before torch is used)
@@ -15,9 +19,45 @@ from rag.ingest import ingest_file
 from rag.parsing import guess_lecture_no
 from rag.prompts import DEFAULT_PROMPT, PROMPT_SETS
 from rag.retrieve import refresh_index
-from rag import speech
+from rag import qlog, speech
 
 ALL = "All lectures"
+STT_TIMEOUT = 90  # seconds; the first recording may wait for the speech model to load
+_STT_POOL = ThreadPoolExecutor(max_workers=2)
+
+# Browser text-to-speech: reads the answer aloud sentence by sentence (avoids Chrome's cut-off on
+# long utterances) with the best English voice available (Edge/Windows "Natural" voices, Google...).
+SPEAK_JS = """
+(payload) => {
+  if (!payload || !window.speechSynthesis) return;
+  const {text} = JSON.parse(payload);
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  const pick = () => {
+    const vs = synth.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+    return vs.find(v => /natural|neural/i.test(v.name)) || vs.find(v => /google/i.test(v.name))
+        || vs.find(v => v.default) || vs[0] || null;
+  };
+  const speak = () => {
+    const voice = pick();
+    const parts = text.match(/[^.!?]+[.!?]*/g) || [text];
+    for (const p of parts) {
+      const s = p.trim(); if (!s) continue;
+      const u = new SpeechSynthesisUtterance(s);
+      if (voice) u.voice = voice;
+      u.rate = 1.0;
+      synth.speak(u);
+    }
+  };
+  if (synth.getVoices().length) { speak(); return; }
+  // Voices load late in some browsers: wait briefly, then speak with the default voice anyway.
+  let done = false;
+  const go = () => { if (!done) { done = true; synth.onvoiceschanged = null; speak(); } };
+  synth.onvoiceschanged = go;
+  setTimeout(go, 400);
+}
+"""
+STOP_JS = "() => { if (window.speechSynthesis) window.speechSynthesis.cancel(); }"
 PROMPT_CHOICES = [(v["label"], k) for k, v in PROMPT_SETS.items()]
 
 
@@ -39,35 +79,96 @@ def _lecture_choices() -> list[str]:
         return [ALL]
 
 
-def chat(message, history, lecture_choice, prompt_choice=DEFAULT_PROMPT):
-    question = _text(message).strip()
-    if not question:
-        yield "Please type a question."
+def _lecture_no(choice) -> int | None:
+    if choice and choice != ALL:
+        return int(str(choice).split(":")[0].replace("Lecture", "").strip())
+    return None
+
+
+def add_user(message, history):
+    """Typed question: show it in the chat and clear the box."""
+    text = _text(message).strip()
+    if not text:
+        return gr.skip(), gr.skip()
+    return "", (history or []) + [{"role": "user", "content": text}]
+
+
+def answer(history, lecture_choice, prompt_choice, voice_on, input_mode, request: gr.Request = None):
+    """Stream the assistant's reply for the last user message; log it; queue it for reading aloud."""
+    history = list(history or [])
+    if not history or history[-1].get("role") != "user":
+        yield history, gr.skip(), "typed"  # nothing waiting for an answer
         return
-    hist = [{"role": m["role"], "content": _text(m["content"])} for m in (history or [])]
-    lecture_no = None
-    if lecture_choice and lecture_choice != ALL:
-        lecture_no = int(lecture_choice.split(":")[0].replace("Lecture", "").strip())
+    question = _text(history[-1]["content"]).strip()
+    prior = [{"role": m["role"], "content": _text(m["content"])} for m in history[:-1]]
+    meta: dict = {}
+    reply, error = "", ""
     try:
-        yield from answer_stream(question, hist, lecture_no, prompt_choice)
+        for reply in answer_stream(question, prior, _lecture_no(lecture_choice), prompt_choice, meta):
+            yield history + [{"role": "assistant", "content": reply}], gr.skip(), gr.skip()
     except Exception as e:  # noqa: BLE001
-        yield f"Sorry, something went wrong: {type(e).__name__}: {e}"
+        error = f"{type(e).__name__}: {e}"
+        reply = f"Sorry, something went wrong: {error}"
+        yield history + [{"role": "assistant", "content": reply}], gr.skip(), gr.skip()
+
+    qlog.log_question({
+        "username": getattr(request, "username", "") or "",
+        "question": question, "input_mode": input_mode or "typed",
+        "prompt_set": prompt_choice or DEFAULT_PROMPT, "lecture_filter": lecture_choice or ALL,
+        "answer": reply, "error": error, **meta,
+    })
+    speak = gr.skip()
+    if voice_on and reply:
+        speak = json.dumps({"id": uuid.uuid4().hex, "text": speech.speakable(reply)})
+    yield history + [{"role": "assistant", "content": reply}], speak, "typed"
 
 
 def voice_to_text(audio_path, current_text):
     """Transcribe the recording into the question box (appending to anything already typed)."""
     if not audio_path:
-        return gr.update(), gr.update()
+        return gr.skip(), gr.skip(), gr.skip()
     try:
-        heard = speech.transcribe(audio_path)
+        heard = _STT_POOL.submit(speech.transcribe, audio_path).result(timeout=STT_TIMEOUT)
+    except FuturesTimeout:
+        gr.Warning("Speech recognition is still loading. Please try again in a minute, or type the question.")
+        return gr.skip(), None, gr.skip()
     except Exception as e:  # noqa: BLE001
         gr.Warning(f"Could not transcribe the recording: {type(e).__name__}: {e}")
-        return gr.update(), None
+        return gr.skip(), None, gr.skip()
     if not heard:
         gr.Info("No speech detected. Try again a little closer to the microphone.")
-        return gr.update(), None
+        return gr.skip(), None, gr.skip()
     combined = f"{current_text.strip()} {heard}".strip() if current_text else heard
-    return combined, None  # fill the box, clear the recorder for the next question
+    return combined, None, "voice"  # fill the box, clear the recorder
+
+
+def auto_send(voice_on, text, history):
+    """In voice mode, send the transcribed question right away."""
+    if voice_on and (text or "").strip():
+        return add_user(text, history)
+    return gr.skip(), gr.skip()
+
+
+def show_questions(admin_pw):
+    if not _is_admin(admin_pw):
+        return gr.update(value=[]), "Wrong admin password."
+    try:
+        rows = qlog.recent(200)
+    except Exception as e:  # noqa: BLE001
+        return gr.update(value=[]), f"Could not read the question log ({e}). Has supabase/002_questions.sql been run?"
+    data = [[r["asked_at"][:19].replace("T", " "), r.get("username", ""), r.get("input_mode", ""),
+             r.get("prompt_set", ""), r.get("question", ""), "yes" if r.get("not_found") else "",
+             r.get("total_sec")] for r in rows]
+    return data, f"{len(rows)} most recent questions."
+
+
+def download_questions(admin_pw):
+    if not _is_admin(admin_pw):
+        return None, "Wrong admin password."
+    try:
+        return qlog.export_csv(), "CSV ready."
+    except Exception as e:  # noqa: BLE001
+        return None, f"Could not export: {e}"
 
 
 def _is_admin(pw: str) -> bool:
@@ -150,24 +251,47 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
     )
     with gr.Tab("Ask"):
         with gr.Row():
-            lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in", scale=1)
+            lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in", scale=2)
             prompt_choice = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT, label="Answer style",
-                                        scale=1)
-        mic = gr.Audio(sources=["microphone"], type="filepath", format="wav",
-                       label="🎤 Speak your question — it appears in the box below; check it, then press Enter")
-        question_box = gr.Textbox(placeholder="Type your question, or use the microphone above…",
-                                  show_label=False, scale=7, autofocus=True, render=False)
-        gr.ChatInterface(
-            fn=chat,
-            textbox=question_box,
-            additional_inputs=[lecture_filter, prompt_choice],
+                                        scale=2)
+            voice_on = gr.Checkbox(value=False, label="🔊 Voice mode",
+                                   info="Sends right after you stop recording and reads the answer aloud",
+                                   scale=1)
+        chatbot = gr.Chatbot(height=520, label="Chat", render_markdown=True)
+        with gr.Row():
+            question_box = gr.Textbox(placeholder="Type your question and press Enter, or record below…",
+                                      show_label=False, scale=8, autofocus=True)
+            send_btn = gr.Button("Send", variant="primary", scale=1)
+        with gr.Row():
+            mic = gr.Audio(sources=["microphone"], type="filepath", format="wav", scale=4,
+                           label="🎤 Speak your question (voice mode off: check the text, then press Enter)")
+            with gr.Column(scale=1):
+                stop_btn = gr.Button("⏹ Stop reading aloud")
+                clear_btn = gr.Button("🗑 Clear chat")
+        speak_box = gr.Textbox(visible=False)
+        input_mode = gr.State("typed")
+        gr.Examples(
             examples=[["What is vLLM and why is it used?", ALL, "Prompt-1"],
                       ["How does the KV cache affect memory?", ALL, "Prompt-1"],
                       ["Compare how vLLM and SGLang manage the KV cache.", ALL, "Prompt-2"],
                       ["What should I consider when a single user has many turns in a conversation?",
                        ALL, "Prompt-2"]],
-            fill_height=True,
+            inputs=[question_box, lecture_filter, prompt_choice], label="Examples (click, then Send)",
         )
+
+        answer_inputs = [chatbot, lecture_filter, prompt_choice, voice_on, input_mode]
+        answer_outputs = [chatbot, speak_box, input_mode]
+        for trigger in (question_box.submit, send_btn.click):
+            trigger(add_user, [question_box, chatbot], [question_box, chatbot], queue=False) \
+                .then(answer, answer_inputs, answer_outputs)
+        mic.stop_recording(voice_to_text, [mic, question_box], [question_box, mic, input_mode]) \
+            .then(auto_send, [voice_on, question_box, chatbot], [question_box, chatbot], queue=False) \
+            .then(answer, answer_inputs, answer_outputs)
+        speak_box.change(None, speak_box, None, js=SPEAK_JS)
+        stop_btn.click(None, None, None, js=STOP_JS)
+        mic.start_recording(None, None, None, js=STOP_JS)  # stop reading when the student speaks
+        clear_btn.click(lambda: ([], "typed"), None, [chatbot, input_mode], js=STOP_JS)
+
     with gr.Tab("Admin"):
         gr.Markdown("Upload a lecture transcript (.docx or .txt, every line ending in HH:MM:SS). "
                     "Re-uploading the same lecture number replaces it.")
@@ -187,8 +311,18 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             del_no = gr.Number(label="Lecture number to delete", precision=0)
             del_btn = gr.Button("Delete lecture", variant="stop")
 
+        with gr.Accordion("Question log (every question asked in the app)", open=False):
+            with gr.Row():
+                q_show = gr.Button("Show recent questions")
+                q_csv = gr.Button("Download all as CSV")
+            q_status = gr.Markdown()
+            q_table = gr.Dataframe(headers=["Asked at (UTC)", "User", "Input", "Prompt", "Question",
+                                            "Not found", "Seconds"], interactive=False, wrap=True)
+            q_file = gr.File(label="CSV", interactive=False)
+
         up_file.change(suggest_number, up_file, up_no)
-        mic.stop_recording(voice_to_text, [mic, question_box], [question_box, mic])
+        q_show.click(show_questions, admin_pw, [q_table, q_status])
+        q_csv.click(download_questions, admin_pw, [q_file, q_status])
         up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title, up_prompt], [up_log, table, lecture_filter])
         del_btn.click(do_delete, [admin_pw, del_no], [up_log, table, lecture_filter])
 
