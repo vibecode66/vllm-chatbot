@@ -8,3 +8,4 @@ openai>=1.40
 supabase>=2.10
 numpy
 faster-whisper==1.2.1
+av==16.0.1  # av>=17 removed an argument faster-whisper uses (decode_audio fails)

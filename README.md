@@ -29,9 +29,9 @@ The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 | **Hybrid search** | BM25 keyword search + vector search (pgvector HNSW) fused with Reciprocal Rank Fusion, then reranked by a cross-encoder. |
 | **Two answer styles** | **Prompt-1**: concise cited answers. **Prompt-2**: connected explanations, comparisons, scenarios and cross-session reasoning with labelled inferences. Pick it in the *Answer style* dropdown. |
 | **Lecture filter** | Search all lectures or one lecture (*Search in*). |
-| **Voice questions** | Record a question with the 🎤 recorder; it is transcribed (Whisper) into the question box so you can check it and press Enter. |
-| **Voice mode** | Tick **🔊 Voice mode**: the question is sent as soon as you stop recording, the answer appears in the chat **and is read aloud** (citations, sources and timings are skipped when reading). **⏹ Stop reading aloud** stops it; recording a new question also stops it. |
-| **Question log** | Every question (typed or spoken) is saved in Supabase with the answer, prompt, sources, user and time. Admins can view it or download a CSV in the **Admin** tab. |
+| **Voice conversation (hands-free)** | Press **🎙️ Start conversation** once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud in a short spoken form** (2–4 sentences), then listens again by itself. Say **"stop"** / **"goodbye"** or press **⏹ End conversation** to finish. The mic is off while it speaks. |
+| **Dictation** | The 🎤 recorder below the box turns speech into text in the question box so you can check it and press Enter. |
+| **Question log** | Every question (typed, dictated or from a conversation) is saved in Supabase with the answer, prompt, sources, user and time. Admins can view it or download a CSV in the **Admin** tab. |
 | **Admin upload** | Upload a transcript (`.docx` / `.txt`), pick the lecture number and the prompt for section titles; progress shows each step, its time, and whether ZeroGPU or CPU was used. Re-uploading a lecture number replaces it. |
 | **Timing line** | Under each answer: `⏱ rewrite · embed · search · rerank · first word · writing · total`. |
 | **Password access** | Class password for students; separate admin password for uploads, deletes and the question log. |
@@ -42,10 +42,10 @@ The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 Upload (Admin) ─► parse transcript ─► semantic, time-aware chunks (350–500 tokens, 15% overlap,
                   [HH:MM:SS] markers) ─► LLM section titles + summaries ─► bge-m3 embeddings ─► Supabase
 
-Question ─► (voice: Whisper) ─► rewrite follow-ups ─► BM25 + HNSW vector search ─► RRF fusion
+Question ─► (conversation/dictation: browser records ─► Whisper) ─► rewrite follow-ups ─► BM25 + HNSW vector search ─► RRF fusion
          ─► bge-reranker-v2-m3 ─► ±1 neighbouring chunks + section summaries
          ─► LLM (OpenRouter) with Prompt-1 or Prompt-2 ─► streamed, cited answer
-         ─► chat window (+ read aloud in voice mode) ─► question log
+         ─► chat window ─► (conversation: short spoken reply ─► browser speaks ─► listens again) ─► question log
 ```
 
 | Part | Technology |
@@ -56,6 +56,7 @@ Question ─► (voice: Whisper) ─► rewrite follow-ups ─► BM25 + HNSW ve
 | Embeddings / reranker | `BAAI/bge-m3` / `BAAI/bge-reranker-v2-m3` (CPU for chat; ZeroGPU first for indexing) |
 | Speech to text | faster-whisper `base.en` on the Space CPU, with course vocabulary as hotwords |
 | Text to speech | The browser's built-in speech voices (Edge/Windows "Natural" voices are used when available) |
+| Conversation loop | `ui/conversation.js`: voice-activity detection (pause ≈1.3 s ends a question), recording, speaking, re-listening |
 | Deploy | GitHub `vibecode66/vllm-chatbot` → GitHub Action → Hugging Face Space |
 
 ## Supported transcript formats
@@ -82,9 +83,11 @@ Speaker labels are removed and header lines are never used as timestamps.
 
 - **Ask**: type a question and press Enter (or **Send**), or record it with 🎤.
   Choose *Search in* and *Answer style* first if needed. Examples fill the box; then press Send.
-- **Voice mode**: tick 🔊, press **Record**, speak, press **Stop**. The answer is shown and read aloud.
-  The browser asks for microphone permission the first time. The first recording after the Space
-  starts can take longer while the speech model loads.
+- **Voice conversation**: press **🎙️ Start conversation**, allow the microphone, ask your question and
+  pause. The status line shows *Listening → Thinking → Speaking*. After the spoken reply it listens
+  again. Say "stop" or press **⏹ End conversation** to finish. Use headphones in a noisy room.
+  The first question after the Space starts can take longer while the speech model loads.
+- **Dictation**: press **Record** under the question box, speak, press **Stop**, check the text, press Enter.
 - **Admin**: enter the admin password, then upload/replace/delete lectures, or open
   **Question log** → *Show recent questions* / *Download all as CSV*.
 
@@ -105,7 +108,8 @@ Speaker labels are removed and header lines are never used as timestamps.
 ## Repository layout
 
 ```
-app.py                    Gradio UI: Ask (chat, voice, voice mode), Admin (upload, question log)
+app.py                    Gradio UI: Ask (chat, conversation, dictation), Admin (upload, question log)
+ui/conversation.js        Browser side of the hands-free conversation
 AGENT.md                  Specification and rules
 rag/parsing.py            Transcript parsing (both formats) -> sentence units with timestamps
 rag/chunking.py           Semantic, time-aware chunking with [HH:MM:SS] markers
@@ -116,7 +120,7 @@ rag/answer.py             Question rewrite, context, streamed answer, sources, t
 rag/prompts.py            Prompt-1 and the prompt-set registry
 rag/prompts_v2.py         Prompt-2
 rag/models.py             Embedding/reranker models, CPU / ZeroGPU selection
-rag/speech.py             Speech-to-text (Whisper) and text cleaning for reading aloud
+rag/speech.py             Speech-to-text (Whisper), short spoken replies, stop-word detection
 rag/qlog.py               Question log (write, list, CSV export)
 rag/llm.py, db.py, config.py
 supabase/001_init.sql     Core schema

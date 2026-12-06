@@ -1,8 +1,10 @@
 """Gradio app for the vLLM Lecture Chatbot (Hugging Face Space)."""
 from __future__ import annotations
 
+import base64
 import hmac
 import json
+import tempfile
 import queue
 import threading
 import uuid
@@ -25,39 +27,12 @@ ALL = "All lectures"
 STT_TIMEOUT = 90  # seconds; the first recording may wait for the speech model to load
 _STT_POOL = ThreadPoolExecutor(max_workers=2)
 
-# Browser text-to-speech: reads the answer aloud sentence by sentence (avoids Chrome's cut-off on
-# long utterances) with the best English voice available (Edge/Windows "Natural" voices, Google...).
-SPEAK_JS = """
-(payload) => {
-  if (!payload || !window.speechSynthesis) return;
-  const {text} = JSON.parse(payload);
-  const synth = window.speechSynthesis;
-  synth.cancel();
-  const pick = () => {
-    const vs = synth.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
-    return vs.find(v => /natural|neural/i.test(v.name)) || vs.find(v => /google/i.test(v.name))
-        || vs.find(v => v.default) || vs[0] || null;
-  };
-  const speak = () => {
-    const voice = pick();
-    const parts = text.match(/[^.!?]+[.!?]*/g) || [text];
-    for (const p of parts) {
-      const s = p.trim(); if (!s) continue;
-      const u = new SpeechSynthesisUtterance(s);
-      if (voice) u.voice = voice;
-      u.rate = 1.0;
-      synth.speak(u);
-    }
-  };
-  if (synth.getVoices().length) { speak(); return; }
-  // Voices load late in some browsers: wait briefly, then speak with the default voice anyway.
-  let done = false;
-  const go = () => { if (!done) { done = true; synth.onvoiceschanged = null; speak(); } };
-  synth.onvoiceschanged = go;
-  setTimeout(go, 400);
-}
+# Hands-free conversation runs in the browser (ui/conversation.js): voice-activity detection,
+# recording, speaking the reply, and listening again.
+HEAD = "<script>\n" + (Path(__file__).parent / "ui" / "conversation.js").read_text(encoding="utf-8") + "\n</script>"
+CSS = """
+#vllm-status .vllm-status-text { font-size: 1.05rem; padding: 6px 2px; }
 """
-STOP_JS = "() => { if (window.speechSynthesis) window.speechSynthesis.cancel(); }"
 PROMPT_CHOICES = [(v["label"], k) for k, v in PROMPT_SETS.items()]
 
 
@@ -93,11 +68,12 @@ def add_user(message, history):
     return "", (history or []) + [{"role": "user", "content": text}]
 
 
-def answer(history, lecture_choice, prompt_choice, voice_on, input_mode, request: gr.Request = None):
-    """Stream the assistant's reply for the last user message; log it; queue it for reading aloud."""
+def answer(history, lecture_choice, prompt_choice, conv, input_mode, request: gr.Request = None):
+    """Stream the reply for the last user message, log it, and (in a conversation) send a short
+    spoken reply to the browser, which speaks it and then listens again."""
     history = list(history or [])
     if not history or history[-1].get("role") != "user":
-        yield history, gr.skip(), "typed"  # nothing waiting for an answer
+        yield history, gr.skip(), "typed", False  # nothing waiting for an answer
         return
     question = _text(history[-1]["content"]).strip()
     prior = [{"role": m["role"], "content": _text(m["content"])} for m in history[:-1]]
@@ -105,11 +81,11 @@ def answer(history, lecture_choice, prompt_choice, voice_on, input_mode, request
     reply, error = "", ""
     try:
         for reply in answer_stream(question, prior, _lecture_no(lecture_choice), prompt_choice, meta):
-            yield history + [{"role": "assistant", "content": reply}], gr.skip(), gr.skip()
+            yield history + [{"role": "assistant", "content": reply}], gr.skip(), gr.skip(), gr.skip()
     except Exception as e:  # noqa: BLE001
         error = f"{type(e).__name__}: {e}"
         reply = f"Sorry, something went wrong: {error}"
-        yield history + [{"role": "assistant", "content": reply}], gr.skip(), gr.skip()
+        yield history + [{"role": "assistant", "content": reply}], gr.skip(), gr.skip(), gr.skip()
 
     qlog.log_question({
         "username": getattr(request, "username", "") or "",
@@ -118,9 +94,39 @@ def answer(history, lecture_choice, prompt_choice, voice_on, input_mode, request
         "answer": reply, "error": error, **meta,
     })
     speak = gr.skip()
-    if voice_on and reply:
-        speak = json.dumps({"id": uuid.uuid4().hex, "text": speech.speakable(reply)})
-    yield history + [{"role": "assistant", "content": reply}], speak, "typed"
+    if conv:
+        said = speech.spoken_reply(question, reply) if not error else "Sorry, something went wrong. Please ask again."
+        speak = _payload(said, conv=True)
+    yield history + [{"role": "assistant", "content": reply}], speak, "typed", False
+
+
+def _payload(text: str, conv: bool = False, end: bool = False) -> str:
+    return json.dumps({"id": uuid.uuid4().hex, "text": text, "conv": conv, "end": end})
+
+
+def conv_hear(audio_data_url, history):
+    """One conversation turn from the browser: transcribe the recording and add it to the chat."""
+    history = list(history or [])
+    if not audio_data_url or not str(audio_data_url).startswith("data:"):
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip()  # conversation was ended
+    header, b64 = audio_data_url.split(",", 1)
+    ext = ".ogg" if "ogg" in header else ".mp4" if "mp4" in header else ".webm"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as f:
+        f.write(base64.b64decode(b64))
+        path = f.name
+    try:
+        heard = _STT_POOL.submit(speech.transcribe, path).result(timeout=STT_TIMEOUT)
+    except FuturesTimeout:
+        return gr.skip(), gr.skip(), False, _payload("The speech model is still loading. Please try again in a moment.", conv=True)
+    except Exception as e:  # noqa: BLE001
+        return gr.skip(), gr.skip(), False, _payload(f"Sorry, I could not hear that. {type(e).__name__}.", conv=True)
+    finally:
+        Path(path).unlink(missing_ok=True)
+    if not heard:
+        return gr.skip(), gr.skip(), False, _payload("", conv=True)  # nothing said: listen again
+    if speech.is_stop_command(heard):
+        return gr.skip(), gr.skip(), False, _payload("Okay, ending the conversation. Bye!", end=True)
+    return history + [{"role": "user", "content": heard}], "conversation", True, gr.skip()
 
 
 def voice_to_text(audio_path, current_text):
@@ -140,13 +146,6 @@ def voice_to_text(audio_path, current_text):
         return gr.skip(), None, gr.skip()
     combined = f"{current_text.strip()} {heard}".strip() if current_text else heard
     return combined, None, "voice"  # fill the box, clear the recorder
-
-
-def auto_send(voice_on, text, history):
-    """In voice mode, send the transcribed question right away."""
-    if voice_on and (text or "").strip():
-        return add_user(text, history)
-    return gr.skip(), gr.skip()
 
 
 def show_questions(admin_pw):
@@ -254,9 +253,12 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in", scale=2)
             prompt_choice = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT, label="Answer style",
                                         scale=2)
-            voice_on = gr.Checkbox(value=False, label="🔊 Voice mode",
-                                   info="Sends right after you stop recording and reads the answer aloud",
-                                   scale=1)
+        with gr.Row(equal_height=True):
+            start_btn = gr.Button("🎙️ Start conversation", variant="primary", scale=1)
+            end_btn = gr.Button("⏹ End conversation", variant="stop", scale=1)
+            status = gr.HTML('<div class="vllm-status-text">Hands-free: press <b>Start conversation</b>, '
+                             'ask, pause, listen to the answer, ask again. Say "stop" or press End to finish.</div>',
+                             elem_id="vllm-status", scale=4)
         chatbot = gr.Chatbot(height=520, label="Chat", render_markdown=True)
         with gr.Row():
             question_box = gr.Textbox(placeholder="Type your question and press Enter, or record below…",
@@ -264,12 +266,13 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             send_btn = gr.Button("Send", variant="primary", scale=1)
         with gr.Row():
             mic = gr.Audio(sources=["microphone"], type="filepath", format="wav", scale=4,
-                           label="🎤 Speak your question (voice mode off: check the text, then press Enter)")
-            with gr.Column(scale=1):
-                stop_btn = gr.Button("⏹ Stop reading aloud")
-                clear_btn = gr.Button("🗑 Clear chat")
-        speak_box = gr.Textbox(visible=False)
+                           label="🎤 Dictate a question into the box (check it, then press Enter)")
+            clear_btn = gr.Button("🗑 Clear chat", scale=1)
+        speak_box = gr.Textbox(visible="hidden", elem_id="vllm-speak")
+        conv_audio = gr.Textbox(visible="hidden", elem_id="vllm-audio")
+        listen_btn = gr.Button("listen", visible="hidden", elem_id="vllm-listen")
         input_mode = gr.State("typed")
+        conv_state = gr.State(False)
         gr.Examples(
             examples=[["What is vLLM and why is it used?", ALL, "Prompt-1"],
                       ["How does the KV cache affect memory?", ALL, "Prompt-1"],
@@ -279,18 +282,21 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             inputs=[question_box, lecture_filter, prompt_choice], label="Examples (click, then Send)",
         )
 
-        answer_inputs = [chatbot, lecture_filter, prompt_choice, voice_on, input_mode]
-        answer_outputs = [chatbot, speak_box, input_mode]
+        answer_inputs = [chatbot, lecture_filter, prompt_choice, conv_state, input_mode]
+        answer_outputs = [chatbot, speak_box, input_mode, conv_state]
         for trigger in (question_box.submit, send_btn.click):
             trigger(add_user, [question_box, chatbot], [question_box, chatbot], queue=False) \
                 .then(answer, answer_inputs, answer_outputs)
-        mic.stop_recording(voice_to_text, [mic, question_box], [question_box, mic, input_mode]) \
-            .then(auto_send, [voice_on, question_box, chatbot], [question_box, chatbot], queue=False) \
+        mic.stop_recording(voice_to_text, [mic, question_box], [question_box, mic, input_mode])
+
+        # Hands-free conversation loop (browser side in ui/conversation.js).
+        start_btn.click(None, None, None, js="() => { window.vllmConv.start(); }")
+        end_btn.click(None, None, None, js="() => { window.vllmConv.stop(); }")
+        listen_btn.click(conv_hear, [conv_audio, chatbot], [chatbot, input_mode, conv_state, speak_box],
+                         js="async (a, h) => [await window.vllmConv.listen(), h]") \
             .then(answer, answer_inputs, answer_outputs)
-        speak_box.change(None, speak_box, None, js=SPEAK_JS)
-        stop_btn.click(None, None, None, js=STOP_JS)
-        mic.start_recording(None, None, None, js=STOP_JS)  # stop reading when the student speaks
-        clear_btn.click(lambda: ([], "typed"), None, [chatbot, input_mode], js=STOP_JS)
+        speak_box.change(None, speak_box, None, js="(p) => { window.vllmConv.speak(p); }")
+        clear_btn.click(lambda: ([], "typed", False), None, [chatbot, input_mode, conv_state])
 
     with gr.Tab("Admin"):
         gr.Markdown("Upload a lecture transcript (.docx or .txt, every line ending in HH:MM:SS). "
@@ -349,4 +355,6 @@ if __name__ == "__main__":
         auth=login if (config.APP_PASSWORD or config.ADMIN_PASSWORD) else None,
         auth_message="Enter any username and the class password.",
         ssr_mode=False,
+        head=HEAD,
+        css=CSS,
     )

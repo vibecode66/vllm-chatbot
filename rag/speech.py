@@ -94,3 +94,47 @@ def speakable(answer: str) -> str:
     t = re.sub(r"\s+([.,;:])", r"\1", t)
     t = re.sub(r"([.,])[.,]+", r"\1", t)
     return t.strip(" .,") + ("." if t.strip() else "")
+
+
+# --- hands-free conversation: short spoken reply -------------------------------------------------
+
+SPOKEN_PROMPT = """You are the course teaching assistant speaking aloud in a voice conversation.
+Turn the written answer below into what you would SAY to the student: 2 to 4 short, natural
+sentences, at most {max_words} words. Keep the key facts and technical terms exactly as written.
+No citations, timestamps, lists, tables, markdown or code. Do not add any fact that is not in the
+written answer. If the written answer says the information was not found in the lectures, say that
+briefly. If the answer is long, give the main point and say the details are on screen.
+
+Student's question: {question}
+
+Written answer:
+{answer}
+
+Spoken reply:"""
+
+
+def spoken_reply(question: str, answer: str, max_words: int = 70) -> str:
+    """A short conversational version of the answer for speaking; falls back to the first sentences."""
+    from . import llm
+
+    written = answer.split("\n\n**Sources**")[0]
+    written = re.sub(r"<sub>.*?</sub>", "", written, flags=re.DOTALL).strip()
+    try:
+        out = llm.complete([{"role": "user", "content": SPOKEN_PROMPT.format(
+            max_words=max_words, question=question, answer=written[:6000])}],
+            model=config.LLM_FAST_MODEL, temperature=0.3, max_tokens=300, reasoning="none")
+        out = speakable(out)
+        if out:
+            return out
+    except Exception:  # noqa: BLE001 - fall back to a trimmed read-out
+        pass
+    sentences = re.findall(r"[^.!?]+[.!?]", speakable(written))
+    return " ".join(s.strip() for s in sentences[:3]) or speakable(written)[:400]
+
+
+STOP_WORDS_RE = re.compile(r"^\s*(stop|end|end conversation|goodbye|bye|that's all|thank you,? bye)[.!]?\s*$",
+                           re.IGNORECASE)
+
+
+def is_stop_command(text: str) -> bool:
+    return bool(STOP_WORDS_RE.match(text or ""))

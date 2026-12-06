@@ -133,12 +133,16 @@ Chat calls retry once after 1 s (no long backoff); indexing calls keep the longe
 - Course vocabulary (vLLM, SGLang, KV cache, PagedAttention, TTFT, …) is passed as hotwords, and common
   mis-hearings ("v llm", "sg lang", "k v cash") are corrected.
 
-## 7e. Voice mode and question log
+## 7e. Voice conversation, dictation and question log
 
-- **Voice mode** (Ask tab checkbox): after recording stops, the transcript is sent automatically; the
-  answer streams into the chat and, when complete, is read aloud with the browser's speech synthesis.
-  `rag/speech.speakable()` removes citations, the Sources list, timings and markdown before reading.
-  Stop button and a new recording stop the reading. With voice mode off, the transcript only fills the box.
+- **Hands-free conversation** (Ask tab, Start/End buttons; browser code in `ui/conversation.js`):
+  the browser measures background noise, records while the student speaks and stops after a ~1.3 s
+  pause, then sends the audio (hidden `listen` event). The server transcribes it (Whisper), adds it to
+  the chat and answers with the selected prompt; the full cited answer is shown in the chat. A short
+  spoken reply (`rag/speech.spoken_reply`, `LLM_FAST_MODEL`, 2–4 sentences, no citations, no new facts)
+  is spoken by the browser, then it listens again. "stop"/"goodbye" or the End button finishes. The
+  mic is not recording while the assistant speaks.
+- **Dictation**: the recorder below the question box only fills the box; nothing is spoken.
 - **Question log**: every answered question is written to Supabase `questions`
   (`supabase/002_questions.sql`) in a background thread: user, input mode (typed/voice), prompt set,
   lecture filter, question, rewritten search query, answer, sources, top rerank score, not-found flag,
