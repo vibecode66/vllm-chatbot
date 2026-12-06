@@ -15,6 +15,7 @@ from rag.ingest import ingest_file
 from rag.parsing import guess_lecture_no
 from rag.prompts import DEFAULT_PROMPT, PROMPT_SETS
 from rag.retrieve import refresh_index
+from rag import speech
 
 ALL = "All lectures"
 PROMPT_CHOICES = [(v["label"], k) for k, v in PROMPT_SETS.items()]
@@ -51,6 +52,22 @@ def chat(message, history, lecture_choice, prompt_choice=DEFAULT_PROMPT):
         yield from answer_stream(question, hist, lecture_no, prompt_choice)
     except Exception as e:  # noqa: BLE001
         yield f"Sorry, something went wrong: {type(e).__name__}: {e}"
+
+
+def voice_to_text(audio_path, current_text):
+    """Transcribe the recording into the question box (appending to anything already typed)."""
+    if not audio_path:
+        return gr.update(), gr.update()
+    try:
+        heard = speech.transcribe(audio_path)
+    except Exception as e:  # noqa: BLE001
+        gr.Warning(f"Could not transcribe the recording: {type(e).__name__}: {e}")
+        return gr.update(), None
+    if not heard:
+        gr.Info("No speech detected. Try again a little closer to the microphone.")
+        return gr.update(), None
+    combined = f"{current_text.strip()} {heard}".strip() if current_text else heard
+    return combined, None  # fill the box, clear the recorder for the next question
 
 
 def _is_admin(pw: str) -> bool:
@@ -136,8 +153,13 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             lecture_filter = gr.Dropdown(choices=_lecture_choices(), value=ALL, label="Search in", scale=1)
             prompt_choice = gr.Dropdown(choices=PROMPT_CHOICES, value=DEFAULT_PROMPT, label="Answer style",
                                         scale=1)
+        mic = gr.Audio(sources=["microphone"], type="filepath", format="wav",
+                       label="🎤 Speak your question — it appears in the box below; check it, then press Enter")
+        question_box = gr.Textbox(placeholder="Type your question, or use the microphone above…",
+                                  show_label=False, scale=7, autofocus=True, render=False)
         gr.ChatInterface(
             fn=chat,
+            textbox=question_box,
             additional_inputs=[lecture_filter, prompt_choice],
             examples=[["What is vLLM and why is it used?", ALL, "Prompt-1"],
                       ["How does the KV cache affect memory?", ALL, "Prompt-1"],
@@ -166,6 +188,7 @@ with gr.Blocks(title="vLLM Lecture Assistant") as demo:
             del_btn = gr.Button("Delete lecture", variant="stop")
 
         up_file.change(suggest_number, up_file, up_no)
+        mic.stop_recording(voice_to_text, [mic, question_box], [question_box, mic])
         up_btn.click(do_ingest, [admin_pw, up_file, up_no, up_title, up_prompt], [up_log, table, lecture_filter])
         del_btn.click(do_delete, [admin_pw, del_no], [up_log, table, lecture_filter])
 
@@ -179,6 +202,10 @@ def _startup():
         models.warmup()
     except Exception as e:  # noqa: BLE001
         print(f"Model warmup failed: {e}")
+    try:
+        speech.warmup()
+    except Exception as e:  # noqa: BLE001
+        print(f"Speech model warmup failed: {e}")
 
 
 threading.Thread(target=_startup, daemon=True).start()

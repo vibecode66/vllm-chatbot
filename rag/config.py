@@ -28,6 +28,10 @@ EMBED_MODEL = _env("EMBED_MODEL", "BAAI/bge-m3")
 RERANK_MODEL = _env("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 EMBED_DIM = 1024
 
+# Speech-to-text for spoken questions (faster-whisper on CPU): tiny.en | base.en | small.en | medium.en
+WHISPER_MODEL = _env("WHISPER_MODEL", "small.en")
+WHISPER_LANGUAGE = _env("WHISPER_LANGUAGE", "en")
+
 # Chunking (tokens are bge-m3 tokens when the tokenizer is loaded, else ~1.33 x words)
 CHUNK_TARGET_MIN = 350
 CHUNK_TARGET_MAX = 500

@@ -125,6 +125,14 @@ citations, and the exact "not found" sentence.
 
 Chat calls retry once after 1 s (no long backoff); indexing calls keep the longer backoff.
 
+## 7d. Voice questions
+
+- The Ask tab has a microphone. The recording is transcribed on the Space CPU with faster-whisper
+  (`WHISPER_MODEL`, default `small.en`; `base.en` is faster, `medium.en` more accurate) and placed in
+  the question box, so the student can fix technical terms before pressing Enter.
+- Course vocabulary (vLLM, SGLang, KV cache, PagedAttention, TTFT, …) is passed as hotwords, and common
+  mis-hearings ("v llm", "sg lang", "k v cash") are corrected.
+
 ## 8. Access
 
 - Classmates open the app with `APP_PASSWORD`.

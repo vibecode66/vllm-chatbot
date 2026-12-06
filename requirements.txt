@@ -7,3 +7,4 @@ rank-bm25==0.2.2
 openai>=1.40
 supabase>=2.10
 numpy
+faster-whisper==1.2.1
