@@ -114,6 +114,17 @@ The Ask tab has an "Answer style" dropdown; the Admin tab picks which set's sect
 summarises a lecture at indexing time. Both sets keep the rules: lecture evidence only, `(Lecture N @ HH:MM:SS)`
 citations, and the exact "not found" sentence.
 
+## 7c. Speed settings (Space variables, no code change)
+
+| Variable | Default | Effect |
+|---|---|---|
+| `LLM_REASONING` | `none` | Hidden "thinking" before the answer. `none` is fastest; `low`/`medium` may help hard cross-session questions but add seconds before the first word. If a model refuses `none`, the app retries with `low`. |
+| `LLM_PROVIDER_SORT` | `latency` | OpenRouter routes to the lowest-latency provider of the model. |
+| `RERANK_CANDIDATES` / `RERANK_MAX_LENGTH` | `15` / `384` | Reranker work on CPU per question. |
+| `SHOW_TIMINGS` | `1` | Timing line under each answer: rewrite, embed, search, rerank, first word, writing, total. |
+
+Chat calls retry once after 1 s (no long backoff); indexing calls keep the longer backoff.
+
 ## 8. Access
 
 - Classmates open the app with `APP_PASSWORD`.

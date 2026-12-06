@@ -11,6 +11,12 @@ OPENROUTER_BASE_URL = _env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
 LLM_MODEL = _env("LLM_MODEL", "deepseek/deepseek-v4-flash-0731")
 LLM_FAST_MODEL = _env("LLM_FAST_MODEL", LLM_MODEL)
 LLM_BATCH_MODEL = _env("LLM_BATCH_MODEL", LLM_MODEL)
+# Hidden "thinking" before the answer: none (fastest) | minimal | low | medium | high.
+LLM_REASONING = _env("LLM_REASONING", "none").lower()
+# Route to the provider with the lowest latency for the model ("" = OpenRouter default).
+LLM_PROVIDER_SORT = _env("LLM_PROVIDER_SORT", "latency")
+# Show a timing line under each answer (condense, search, rerank, first word, total).
+SHOW_TIMINGS = _env("SHOW_TIMINGS", "1") not in ("0", "false", "no")
 
 SUPABASE_URL = _env("SUPABASE_URL")
 SUPABASE_SERVICE_KEY = _env("SUPABASE_SERVICE_KEY")
@@ -34,8 +40,8 @@ BREAKPOINT_PERCENTILE = 85
 VECTOR_TOP_K = int(_env("VECTOR_TOP_K", "30"))
 BM25_TOP_K = int(_env("BM25_TOP_K", "30"))
 RRF_K = 60
-RERANK_CANDIDATES = int(_env("RERANK_CANDIDATES", "20"))
-RERANK_MAX_LENGTH = int(_env("RERANK_MAX_LENGTH", "512"))
+RERANK_CANDIDATES = int(_env("RERANK_CANDIDATES", "15"))
+RERANK_MAX_LENGTH = int(_env("RERANK_MAX_LENGTH", "384"))
 # Where chat-time models run: "cpu" (default) or "gpu" (ZeroGPU first, CPU fallback).
 CHAT_DEVICE = _env("CHAT_DEVICE", "cpu").lower()
 RERANK_TOP_N = int(_env("RERANK_TOP_N", "6"))

@@ -1,6 +1,7 @@
 """Question -> condensed query -> retrieval -> grounded, cited, streamed answer."""
 from __future__ import annotations
 
+import time
 from typing import Iterator
 
 from . import config, llm
@@ -49,8 +50,11 @@ def answer_stream(question: str, history: list[dict] | None = None,
                   lecture_no: int | None = None, prompt_set: str | None = None) -> Iterator[str]:
     """Yields the growing answer text (Gradio streaming style)."""
     ps = get_prompt_set(prompt_set)
+    t0 = time.perf_counter()
     query = condense(question, history or [], ps["condense"])
+    t_condense = time.perf_counter() - t0
     r = retrieve(query, lecture_no, top_n=ps["top_n"], budget=ps["budget"])
+    t_retrieved = time.perf_counter()
     if not r.blocks or r.top_score < config.RERANK_MIN_SCORE:
         yield config.NOT_FOUND_MESSAGE
         return
@@ -59,16 +63,30 @@ def answer_stream(question: str, history: list[dict] | None = None,
         {"role": "system", "content": ps["system"]},
         {"role": "user", "content": ps["answer"].format(context=build_context(r), question=question)},
     ]
-    text = ""
-    for token in llm.stream(messages):
+    text, t_first = "", None
+    for token in llm.stream(messages, reasoning=ps["reasoning"]):
+        if t_first is None:
+            t_first = time.perf_counter()
         text += token
         yield text
     if not text.strip():
         # Some free models stream nothing (e.g. all output went to hidden reasoning); retry once.
-        text = llm.complete(messages)
+        text = llm.complete(messages, reasoning=ps["reasoning"])
     if not text.strip():
         yield "The model returned an empty answer. Please ask again."
         return
     if config.NOT_FOUND_MESSAGE.lower() not in text.lower()[:120]:
         text += sources_md(r)
+    if config.SHOW_TIMINGS:
+        end = time.perf_counter()
+        rt = r.timings
+        parts = []
+        if t_condense > 0.05:
+            parts.append(f"rewrite {t_condense:.1f}s")
+        parts += [f"embed {rt.get('embed', 0):.1f}s", f"search {rt.get('search', 0):.1f}s",
+                  f"rerank {rt.get('rerank', 0):.1f}s"]
+        if t_first:
+            parts.append(f"first word {t_first - t_retrieved:.1f}s")
+        parts.append(f"writing {end - (t_first or t_retrieved):.1f}s")
+        text += f"\n\n<sub>⏱ {' · '.join(parts)} · total {end - t0:.1f}s</sub>"
     yield text

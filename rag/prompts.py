@@ -67,14 +67,14 @@ PROMPT_SETS = {
         "label": "Prompt-1 · concise, cited answers",
         "system": SYSTEM_PROMPT, "answer": ANSWER_TEMPLATE,
         "condense": CONDENSE_PROMPT, "section": SECTION_PROMPT,
-        "top_n": 6, "budget": 4000,
+        "top_n": 6, "budget": 4000, "reasoning": None,  # None = LLM_REASONING setting
     },
     "Prompt-2": {
         "label": "Prompt-2 · connected explanations, comparisons, scenarios, cross-session",
         "system": _v2.SYSTEM_PROMPT, "answer": _v2.ANSWER_TEMPLATE,
         "condense": _v2.CONDENSE_PROMPT, "section": _v2.SECTION_PROMPT,
         # Cross-session reasoning needs evidence from more passages.
-        "top_n": 8, "budget": 6000,
+        "top_n": 8, "budget": 6000, "reasoning": None,
     },
 }
 DEFAULT_PROMPT = "Prompt-1"
