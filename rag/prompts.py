@@ -1,4 +1,5 @@
-"""Prompt sets. Prompt-1 (this file) is the contract in AGENT.md sections 2-3; Prompt-2 is in prompts_v2.py.
+"""Prompt sets. Prompt-1 (this file) is the contract in AGENT.md sections 2-3; Prompt-2 is in prompts_v2.py;
+Prompt-3 is in prompts_v3.py.
 
 The UI picks a set by name; each set has system, answer, condense and section prompts.
 """
@@ -61,6 +62,7 @@ Chunks:
 
 # --- prompt sets selectable in the UI ---------------------------------------------------------------
 from . import prompts_v2 as _v2  # noqa: E402
+from . import prompts_v3 as _v3  # noqa: E402
 
 PROMPT_SETS = {
     "Prompt-1": {
@@ -74,6 +76,12 @@ PROMPT_SETS = {
         "system": _v2.SYSTEM_PROMPT, "answer": _v2.ANSWER_TEMPLATE,
         "condense": _v2.CONDENSE_PROMPT, "section": _v2.SECTION_PROMPT,
         # Cross-session reasoning needs evidence from more passages.
+        "top_n": 8, "budget": 6000, "reasoning": None,
+    },
+    "Prompt-3": {
+        "label": "Prompt-3 · simple, practical explanations (what, why, how, result)",
+        "system": _v3.SYSTEM_PROMPT, "answer": _v3.ANSWER_TEMPLATE,
+        "condense": _v3.CONDENSE_PROMPT, "section": _v3.SECTION_PROMPT,
         "top_n": 8, "budget": 6000, "reasoning": None,
     },
 }

@@ -27,7 +27,7 @@ The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 | **Grounded, cited answers** | Every fact comes from retrieved lecture passages and carries `(Lecture N @ HH:MM:SS)`; a **Sources** list follows each answer. |
 | **Exact timestamps** | Chunks contain inline `[HH:MM:SS]` markers about every 45 s, so citations point to the moment the lecturer said it. |
 | **Hybrid search** | BM25 keyword search + vector search (pgvector HNSW) fused with Reciprocal Rank Fusion, then reranked by a cross-encoder. |
-| **Two answer styles** | **Prompt-1**: concise cited answers. **Prompt-2**: connected explanations, comparisons, scenarios and cross-session reasoning with labelled inferences. Pick it in the *Answer style* dropdown. |
+| **Three answer styles** | **Prompt-1**: concise cited answers. **Prompt-2**: connected explanations, comparisons, scenarios and cross-session reasoning with labelled inferences. **Prompt-3**: simple, practical English — what was done, why, how, and what happened — with experiments, code and calculations explained step by step. Pick it in the *Answer style* dropdown. |
 | **Lecture filter** | Search all lectures or one lecture (*Search in*). |
 | **Voice conversation (hands-free)** | Press **🎙️ Start conversation** (the button below the recorder; it turns red and reads **⏹ End conversation** while running) once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud like a warm, friendly tutor**: 2–4 short, simple sentences, spoken **one sentence at a time** with a short pause, each shown on screen as it is said (sometimes ending with a gentle "Does that make sense?"), then listens again by itself. Say **"stop"** / **"goodbye"** or press the button again to finish. The mic is off while it speaks. |
 | **Dictation** | The 🎤 recorder below the question box turns speech into text in the box so you can check it and press Enter. Shortcut: **press Ctrl twice quickly** to start/stop recording. |
@@ -44,7 +44,7 @@ Upload (Admin) ─► parse transcript ─► semantic, time-aware chunks (350�
 
 Question ─► (conversation/dictation: browser records ─► Whisper) ─► rewrite follow-ups ─► BM25 + HNSW vector search ─► RRF fusion
          ─► bge-reranker-v2-m3 ─► ±1 neighbouring chunks + section summaries
-         ─► LLM (OpenRouter) with Prompt-1 or Prompt-2 ─► streamed, cited answer
+         ─► LLM (OpenRouter) with Prompt-1, -2 or -3 ─► streamed, cited answer
          ─► chat window ─► (conversation: short spoken reply ─► browser speaks ─► listens again) ─► question log
 ```
 
@@ -122,6 +122,7 @@ rag/retrieve.py           Vector + BM25 -> RRF -> rerank -> neighbour expansion 
 rag/answer.py             Question rewrite, context, streamed answer, sources, timings
 rag/prompts.py            Prompt-1 and the prompt-set registry
 rag/prompts_v2.py         Prompt-2
+rag/prompts_v3.py         Prompt-3
 rag/models.py             Embedding/reranker models, CPU / ZeroGPU selection
 rag/speech.py             Speech-to-text (Whisper), short spoken replies, stop-word detection
 rag/qlog.py               Question log (write, list, CSV export)

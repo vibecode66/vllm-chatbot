@@ -109,6 +109,7 @@ metadata: the title and date become the lecture title, and their times are never
 |---|---|---|---|
 | Prompt-1 (default) | `rag/prompts.py` | Concise cited answers (sections 2–3 above) | top 6 passages, ~4k tokens |
 | Prompt-2 | `rag/prompts_v2.py` | Connected explanations, comparisons, scenarios, cross-session reasoning, labelled inferences | top 8 passages, ~6k tokens |
+| Prompt-3 | `rag/prompts_v3.py` | Simple, practical English: what was done, why, how, result; experiments, code, calculations in order; cross-session | top 8 passages, ~6k tokens |
 
 The Ask tab has an "Answer style" dropdown; the Admin tab picks which set's section prompt titles and
 summarises a lecture at indexing time. Both sets keep the rules: lecture evidence only, `(Lecture N @ HH:MM:SS)`
