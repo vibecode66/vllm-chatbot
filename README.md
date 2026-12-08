@@ -29,7 +29,7 @@ The full specification for agents and contributors is in [AGENT.md](AGENT.md).
 | **Hybrid search** | BM25 keyword search + vector search (pgvector HNSW) fused with Reciprocal Rank Fusion, then reranked by a cross-encoder. |
 | **Two answer styles** | **Prompt-1**: concise cited answers. **Prompt-2**: connected explanations, comparisons, scenarios and cross-session reasoning with labelled inferences. Pick it in the *Answer style* dropdown. |
 | **Lecture filter** | Search all lectures or one lecture (*Search in*). |
-| **Voice conversation (hands-free)** | Press **🎙️ Start conversation** (the button below the recorder; it turns red and reads **⏹ End conversation** while running) once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud in a short spoken form** (2–4 sentences), then listens again by itself. Say **"stop"** / **"goodbye"** or press the button again to finish. The mic is off while it speaks. |
+| **Voice conversation (hands-free)** | Press **🎙️ Start conversation** (the button below the recorder; it turns red and reads **⏹ End conversation** while running) once. It listens, notices when you pause, sends your question, shows the full cited answer in the chat and **replies out loud like a warm, friendly tutor**: 2–4 short, simple sentences, spoken **one sentence at a time** with a short pause, each shown on screen as it is said (sometimes ending with a gentle "Does that make sense?"), then listens again by itself. Say **"stop"** / **"goodbye"** or press the button again to finish. The mic is off while it speaks. |
 | **Dictation** | The 🎤 recorder below the question box turns speech into text in the box so you can check it and press Enter. Shortcut: **press Ctrl twice quickly** to start/stop recording. |
 | **Question log** | Every question (typed, dictated or from a conversation) is saved in Supabase with the answer, prompt, sources, user and time. Admins can view it or download a CSV in the **Admin** tab. |
 | **Admin upload** | Upload a transcript (`.docx` / `.txt`), pick the lecture number and the prompt for section titles; progress shows each step, its time, and whether ZeroGPU or CPU was used. Re-uploading a lecture number replaces it; tick **Re-index even if unchanged** to redo a file that is already indexed (e.g. after section titles fell back to "Part N"). |
@@ -55,7 +55,7 @@ Question ─► (conversation/dictation: browser records ─► Whisper) ─► 
 | LLM | OpenRouter — `deepseek/deepseek-v4-flash-0731` (set in Space variables) |
 | Embeddings / reranker | `BAAI/bge-m3` / `BAAI/bge-reranker-v2-m3` (CPU for chat; ZeroGPU first for indexing) |
 | Speech to text | faster-whisper `base.en` on the Space CPU, with course vocabulary as hotwords |
-| Text to speech | The browser's built-in speech voices (Edge/Windows "Natural" voices are used when available) |
+| Text to speech | The browser's built-in speech voices; warm "Natural" voices (e.g. Aria, Jenny, Ava on Edge/Windows) are preferred, at a slightly slower rate |
 | Conversation loop | `ui/conversation.js`: voice-activity detection (pause ≈1.3 s ends a question), recording, speaking, re-listening |
 | Deploy | GitHub `vibecode66/vllm-chatbot` → GitHub Action → Hugging Face Space |
 

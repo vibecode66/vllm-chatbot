@@ -139,8 +139,10 @@ Chat calls retry once after 1 s (no long backoff); indexing calls keep the longe
   the browser measures background noise, records while the student speaks and stops after a ~1.3 s
   pause, then sends the audio (hidden `listen` event). The server transcribes it (Whisper), adds it to
   the chat and answers with the selected prompt; the full cited answer is shown in the chat. A short
-  spoken reply (`rag/speech.spoken_reply`, `LLM_FAST_MODEL`, 2–4 sentences, no citations, no new facts)
-  is spoken by the browser, then it listens again. "stop"/"goodbye" or the End button finishes. The
+  spoken reply (`rag/speech.spoken_reply`, `LLM_FAST_MODEL`) is written in a warm, encouraging tutor
+  tone: 2–4 short sentences, one idea each, no citations, no new facts, optional gentle check-in.
+  The browser speaks it one sentence at a time (rate 0.95, ~0.45 s pause, warm Natural voice
+  preferred) and shows each sentence in the status line, then listens again. "stop"/"goodbye" or the End button finishes. The
   mic is not recording while the assistant speaks.
 - **Dictation**: the recorder below the question box only fills the box; nothing is spoken.
 - **Question log**: every answered question is written to Supabase `questions`

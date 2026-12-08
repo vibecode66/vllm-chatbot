@@ -113,7 +113,45 @@ window.vllmConv = {
   },
 
   // Speak the assistant's reply, then listen again if the conversation is still on.
-  speak(payload) {
+  // Warm delivery: one sentence at a time with a short pause between, shown on screen as it is said.
+  rate: 0.95,
+  pitch: 1.05,
+  pauseMs: 450,
+
+  pickVoice() {
+    const synth = window.speechSynthesis;
+    const vs = synth.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+    const warm = /(aria|jenny|ava|emma|libby|sonia|natasha|michelle|samantha|google us english|google uk english female)/i;
+    return vs.find((v) => /natural|neural/i.test(v.name) && warm.test(v.name))
+        || vs.find((v) => /natural|neural/i.test(v.name))
+        || vs.find((v) => warm.test(v.name))
+        || vs.find((v) => /google/i.test(v.name))
+        || vs.find((v) => v.default) || vs[0] || null;
+  },
+
+  async sayOne(text, voice) {
+    const synth = window.speechSynthesis;
+    await new Promise((resolve) => {
+      const u = new SpeechSynthesisUtterance(text);
+      if (voice) u.voice = voice;
+      u.rate = this.rate;
+      u.pitch = this.pitch;
+      let finished = false;
+      const done = () => { if (!finished) { finished = true; clearInterval(poll); resolve(); } };
+      u.onend = done;
+      u.onerror = done;
+      synth.speak(u);
+      // onend is unreliable in some browsers: also poll, with a length-based safety limit.
+      const t0 = performance.now();
+      const limit = 2000 + text.length * 120;
+      const poll = setInterval(() => {
+        const elapsed = performance.now() - t0;
+        if ((elapsed > 300 && !synth.speaking && !synth.pending) || elapsed > limit) done();
+      }, 100);
+    });
+  },
+
+  async speak(payload) {
     if (!payload) return;
     let p;
     try { p = JSON.parse(payload); } catch (e) { return; }
@@ -124,36 +162,18 @@ window.vllmConv = {
     };
     if (!p.text || !synth) { after(); return; }
     synth.cancel();
-    this.status('🔊 Speaking… (press <b>End conversation</b> to stop)');
-    const pick = () => {
-      const vs = synth.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
-      return vs.find((v) => /natural|neural/i.test(v.name)) || vs.find((v) => /google/i.test(v.name))
-          || vs.find((v) => v.default) || vs[0] || null;
-    };
-    const run = () => {
-      const voice = pick();
-      const parts = p.text.match(/[^.!?]+[.!?]*/g) || [p.text];
-      for (const part of parts) {
-        const t = part.trim(); if (!t) continue;
-        const u = new SpeechSynthesisUtterance(t);
-        if (voice) u.voice = voice;
-        u.rate = 1.0;
-        synth.speak(u);
-      }
-      // Poll instead of relying on onend (unreliable in some browsers).
-      const started = performance.now();
-      const wait = setInterval(() => {
-        if ((!synth.speaking && !synth.pending && performance.now() - started > 300) || !this.active && !p.end) {
-          clearInterval(wait);
-          if (this.active || p.end) after();
-        }
-      }, 200);
-    };
-    if (synth.getVoices().length) { run(); return; }
-    let done = false;
-    const go = () => { if (!done) { done = true; synth.onvoiceschanged = null; run(); } };
-    synth.onvoiceschanged = go;
-    setTimeout(go, 400);
+    if (!synth.getVoices().length) {   // voices load late in some browsers
+      await new Promise((r) => { synth.onvoiceschanged = () => { synth.onvoiceschanged = null; r(); }; setTimeout(r, 400); });
+    }
+    const voice = this.pickVoice();
+    const sentences = (p.text.match(/[^.!?]+[.!?]*/g) || [p.text]).map((x) => x.trim()).filter(Boolean);
+    for (let i = 0; i < sentences.length; i++) {
+      if (!this.active && !p.end) return;          // ended while speaking
+      this.status(`🔊 ${sentences[i]}`);
+      await this.sayOne(sentences[i], voice);
+      if (i < sentences.length - 1) await new Promise((r) => setTimeout(r, this.pauseMs));
+    }
+    if (this.active || p.end) after();
   },
 };
 
